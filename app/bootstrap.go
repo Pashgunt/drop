@@ -4,7 +4,6 @@ import (
 	"context"
 	"ldrop/client"
 	"ldrop/handler"
-	"ldrop/server"
 	"ldrop/utils"
 )
 
@@ -19,7 +18,7 @@ func NewDI() *DI {
 	fileHandler := handler.NewFileHandler()
 
 	return &DI{
-		Sender:   NewSender(server.NewHTTP(peerHandler, fileHandler), peerSender),
+		Sender:   NewSender(peerHandler, fileHandler, peerSender),
 		Receiver: NewReceiver(context.TODO(), client.NewHTTP()),
 	}
 }

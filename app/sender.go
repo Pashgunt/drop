@@ -4,20 +4,27 @@ import (
 	"context"
 	"encoding/json"
 	"ldrop/dto"
+	"ldrop/handler"
 	"ldrop/server"
 	"ldrop/utils"
 	"time"
 )
 
 type Sender struct {
-	httpServer *server.HTTP
-	peer       *utils.Peer
+	peerHandler *handler.PeerHandler
+	fileHandler *handler.FileHandler
+	peer        *utils.Peer
 }
 
-func NewSender(httpServer *server.HTTP, peer *utils.Peer) *Sender {
+func NewSender(
+	peerHandler *handler.PeerHandler,
+	fileHandler *handler.FileHandler,
+	peer *utils.Peer,
+) *Sender {
 	return &Sender{
-		httpServer: httpServer,
-		peer:       peer,
+		peerHandler: peerHandler,
+		fileHandler: fileHandler,
+		peer:        peer,
 	}
 }
 
@@ -41,8 +48,10 @@ func (s *Sender) Send(ctx context.Context, file *dto.ShareFileDto) {
 		return
 	}
 
+	httpServer := server.NewHTTP(s.peerHandler, s.fileHandler)
+
 	go func() {
-		if err = s.httpServer.Start(listener); err != nil {
+		if err = httpServer.Start(listener); err != nil {
 			deadlineCancel()
 		}
 	}()
@@ -53,7 +62,7 @@ func (s *Sender) Send(ctx context.Context, file *dto.ShareFileDto) {
 		s.peer.WaitAll()
 		shutdownCtx, shutdownCancel := context.WithTimeout(context.Background(), 5*time.Second)
 		defer shutdownCancel()
-		_ = s.httpServer.Close(shutdownCtx)
+		_ = httpServer.Close(shutdownCtx)
 		_ = listener.Shutdown()
 	}()
 }

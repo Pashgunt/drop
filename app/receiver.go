@@ -44,34 +44,36 @@ func (r *Receiver) Listen() {
 			select {
 			case entry, ok := <-entriesCh:
 				if !ok {
-					return
+					continue
 				}
 
 				key := entry.Name + entry.Host + strconv.Itoa(entry.Port)
 
 				if result := r.peer.Add(key); !result {
-					return
+					continue
 				}
 
-				_ = r.client.Ack(entry)
-				content, fileName, _ := r.client.Download(entry)
+				go func(entry *mdns.ServiceEntry) {
+					_ = r.client.Ack(entry)
+					content, fileName, _ := r.client.Download(entry)
 
-				savePath := filepath.Join("./download", fileName)
-				outFile, err := os.Create(savePath)
+					savePath := filepath.Join("./download", fileName)
+					outFile, err := os.Create(savePath)
 
-				if err != nil {
-					fmt.Errorf("failed to create file: %w", err)
-				}
+					if err != nil {
+						fmt.Errorf("failed to create file: %w", err)
+					}
 
-				_, err = io.Copy(outFile, bytes.NewReader(content))
+					_, err = io.Copy(outFile, bytes.NewReader(content))
 
-				if err != nil {
-					fmt.Errorf("failed to save file: %w", err)
-				}
+					if err != nil {
+						fmt.Errorf("failed to save file: %w", err)
+					}
 
-				outFile.Close()
+					outFile.Close()
 
-				_ = r.client.Done(entry)
+					_ = r.client.Done(entry)
+				}(entry)
 			case <-r.ctx.Done():
 				return
 			}
