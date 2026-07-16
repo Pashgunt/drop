@@ -3,13 +3,16 @@ package app
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"fmt"
 	"io"
 	"ldrop/client"
+	"ldrop/dto"
 	"ldrop/utils"
 	"os"
 	"path/filepath"
 	"strconv"
+	"strings"
 	"sync"
 	"time"
 
@@ -54,23 +57,63 @@ func (r *Receiver) Listen() {
 				}
 
 				go func(entry *mdns.ServiceEntry) {
+					//todo add try strategy
 					_ = r.client.Ack(entry)
-					content, fileName, _ := r.client.Download(entry)
 
-					savePath := filepath.Join("./download", fileName)
-					outFile, err := os.Create(savePath)
+					shareFile := &dto.ShareFileDto{}
 
-					if err != nil {
-						fmt.Errorf("failed to create file: %w", err)
+					infoStr := entry.Info
+					var cleanInfo string
+
+					if len(infoStr) > 0 && infoStr[0] == '"' {
+						unquoted, err := strconv.Unquote(infoStr)
+						if err == nil {
+							cleanInfo = unquoted
+						} else {
+							cleanInfo = strings.ReplaceAll(infoStr, "\\", "")
+						}
+					} else {
+						cleanInfo = strings.ReplaceAll(infoStr, "\\", "")
 					}
 
-					_, err = io.Copy(outFile, bytes.NewReader(content))
-
-					if err != nil {
-						fmt.Errorf("failed to save file: %w", err)
+					if err := json.Unmarshal([]byte(cleanInfo), shareFile); err != nil {
+						fmt.Errorf("failed to parse entry info %q: %w", entry.Info, err)
 					}
 
-					outFile.Close()
+					if shareFile.FileSize > 50*1<<20 {
+						chRange := make(chan dto.FileRangeChunk, 100)
+						savePath := filepath.Join("./download", shareFile.FileName)
+						outFile, err := os.OpenFile(savePath, os.O_CREATE|os.O_WRONLY, 0644)
+						r.client.DownloadRange(entry, shareFile, chRange)
+						if err != nil {
+							fmt.Errorf("failed to open file: %w", err)
+						}
+						defer outFile.Close()
+
+						for chunk := range chRange {
+							_, err = outFile.WriteAt(chunk.Content, int64(chunk.Start))
+							if err != nil {
+								fmt.Errorf("failed to write chunk at offset %d: %w", chunk.Start, err)
+							}
+						}
+					} else {
+						content, fileName, _ := r.client.Download(entry, shareFile)
+
+						savePath := filepath.Join("./download", fileName)
+						outFile, err := os.Create(savePath)
+
+						if err != nil {
+							fmt.Errorf("failed to create file: %w", err)
+						}
+
+						_, err = io.Copy(outFile, bytes.NewReader(content))
+
+						if err != nil {
+							fmt.Errorf("failed to save file: %w", err)
+						}
+
+						outFile.Close()
+					}
 
 					_ = r.client.Done(entry)
 				}(entry)

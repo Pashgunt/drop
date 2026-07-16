@@ -11,7 +11,7 @@ import (
 	"net/url"
 	"os"
 	"strconv"
-	"strings"
+	"sync"
 	"time"
 
 	"github.com/hashicorp/mdns"
@@ -117,27 +117,7 @@ func (h *HTTP) Done(entry *mdns.ServiceEntry) error {
 	return nil
 }
 
-func (h *HTTP) Download(entry *mdns.ServiceEntry) ([]byte, string, error) {
-	shareFile := &dto.ShareFileDto{}
-
-	infoStr := entry.Info
-	var cleanInfo string
-
-	if len(infoStr) > 0 && infoStr[0] == '"' {
-		unquoted, err := strconv.Unquote(infoStr)
-		if err == nil {
-			cleanInfo = unquoted
-		} else {
-			cleanInfo = strings.ReplaceAll(infoStr, "\\", "")
-		}
-	} else {
-		cleanInfo = strings.ReplaceAll(infoStr, "\\", "")
-	}
-
-	if err := json.Unmarshal([]byte(cleanInfo), shareFile); err != nil {
-		return nil, "", fmt.Errorf("failed to parse entry info %q: %w", entry.Info, err)
-	}
-
+func (h *HTTP) Download(entry *mdns.ServiceEntry, shareFile *dto.ShareFileDto) ([]byte, string, error) {
 	preparedUrl, err := h.buildURL(entry, "/download", shareFile)
 
 	if err != nil {
@@ -163,4 +143,48 @@ func (h *HTTP) Download(entry *mdns.ServiceEntry) ([]byte, string, error) {
 	}
 
 	return body, shareFile.FileName, nil
+}
+
+func (h *HTTP) DownloadRange(entry *mdns.ServiceEntry, shareFile *dto.ShareFileDto, chRange chan<- dto.FileRangeChunk) error {
+	preparedUrl, err := h.buildURL(entry, "/download", shareFile)
+	if err != nil {
+		return fmt.Errorf("failed to build URL: %w", err)
+	}
+
+	const chunkSize = 5 * (1 << 20)
+	numChunks := (shareFile.FileSize + chunkSize - 1) / chunkSize
+
+	var wg sync.WaitGroup
+
+	for i := 0; i < numChunks; i++ {
+		start := i * chunkSize
+		end := start + chunkSize - 1
+
+		if end >= shareFile.FileSize {
+			end = shareFile.FileSize - 1
+		}
+
+		wg.Add(1)
+		go func(index, start, end int) {
+			defer wg.Done()
+
+			req, _ := http.NewRequest("GET", preparedUrl, nil)
+			req.Header.Set("Range", fmt.Sprintf("bytes=%d-%d", start, end))
+			resp, _ := h.client.Do(req)
+			defer resp.Body.Close()
+			data, _ := io.ReadAll(resp.Body)
+
+			chRange <- dto.FileRangeChunk{
+				Start:   start,
+				Content: data,
+			}
+		}(i, start, end)
+	}
+
+	go func() {
+		wg.Wait()
+		close(chRange)
+	}()
+
+	return nil
 }
