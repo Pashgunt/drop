@@ -5,6 +5,7 @@ import (
 	"ldrop/utils"
 	"log"
 	"os"
+	"time"
 
 	"github.com/hashicorp/mdns"
 )
@@ -16,7 +17,7 @@ type MDNS struct {
 func NewMDNS(listener *Listener, payload []string) (*MDNS, error) {
 	hostname, _ := os.Hostname()
 	zone, err := mdns.NewMDNSService(
-		hostname,
+		hostname+time.Now().String(),
 		utils.Service,
 		"",
 		"",

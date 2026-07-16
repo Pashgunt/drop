@@ -39,104 +39,102 @@ func NewReceiver(ctx context.Context, client *client.HTTP) *Receiver {
 }
 
 func (r *Receiver) Listen() {
-	entriesCh := make(chan *mdns.ServiceEntry, 4)
-	defer close(entriesCh)
+	rawCh := make(chan *mdns.ServiceEntry, 100)
+	newTransferCh := make(chan *mdns.ServiceEntry, 10)
 
 	go func() {
-		for {
+		for entry := range rawCh {
+			key := entry.Name + entry.Host + strconv.Itoa(entry.Port)
+
+			if result := r.peer.Add(key); !result {
+				continue
+			}
+
 			select {
-			case entry, ok := <-entriesCh:
-				if !ok {
-					continue
-				}
-
-				key := entry.Name + entry.Host + strconv.Itoa(entry.Port)
-
-				if result := r.peer.Add(key); !result {
-					continue
-				}
-
-				go func(entry *mdns.ServiceEntry) {
-					//todo add try strategy
-					_ = r.client.Ack(entry)
-
-					shareFile := &dto.ShareFileDto{}
-
-					infoStr := entry.Info
-					var cleanInfo string
-
-					if len(infoStr) > 0 && infoStr[0] == '"' {
-						unquoted, err := strconv.Unquote(infoStr)
-						if err == nil {
-							cleanInfo = unquoted
-						} else {
-							cleanInfo = strings.ReplaceAll(infoStr, "\\", "")
-						}
-					} else {
-						cleanInfo = strings.ReplaceAll(infoStr, "\\", "")
-					}
-
-					if err := json.Unmarshal([]byte(cleanInfo), shareFile); err != nil {
-						fmt.Errorf("failed to parse entry info %q: %w", entry.Info, err)
-					}
-
-					if shareFile.FileSize > 50*1<<20 {
-						chRange := make(chan dto.FileRangeChunk, 100)
-						savePath := filepath.Join("./download", shareFile.FileName)
-						outFile, err := os.OpenFile(savePath, os.O_CREATE|os.O_WRONLY, 0644)
-						r.client.DownloadRange(entry, shareFile, chRange)
-						if err != nil {
-							fmt.Errorf("failed to open file: %w", err)
-						}
-						defer outFile.Close()
-
-						for chunk := range chRange {
-							_, err = outFile.WriteAt(chunk.Content, int64(chunk.Start))
-							if err != nil {
-								fmt.Errorf("failed to write chunk at offset %d: %w", chunk.Start, err)
-							}
-						}
-					} else {
-						content, fileName, _ := r.client.Download(entry, shareFile)
-
-						savePath := filepath.Join("./download", fileName)
-						outFile, err := os.Create(savePath)
-
-						if err != nil {
-							fmt.Errorf("failed to create file: %w", err)
-						}
-
-						_, err = io.Copy(outFile, bytes.NewReader(content))
-
-						if err != nil {
-							fmt.Errorf("failed to save file: %w", err)
-						}
-
-						outFile.Close()
-					}
-
-					_ = r.client.Done(entry)
-				}(entry)
+			case newTransferCh <- entry:
+				fmt.Printf("Новая раздача: %s", key)
 			case <-r.ctx.Done():
 				return
 			}
 		}
 	}()
 
-	ticker := time.NewTicker(time.Second)
+	go func() {
+		for entry := range newTransferCh {
+			go func(entry *mdns.ServiceEntry) {
+				//todo add try strategy
+				_ = r.client.Ack(entry)
+
+				shareFile := &dto.ShareFileDto{}
+
+				infoStr := entry.Info
+				var cleanInfo string
+
+				if len(infoStr) > 0 && infoStr[0] == '"' {
+					unquoted, err := strconv.Unquote(infoStr)
+					if err == nil {
+						cleanInfo = unquoted
+					} else {
+						cleanInfo = strings.ReplaceAll(infoStr, "\\", "")
+					}
+				} else {
+					cleanInfo = strings.ReplaceAll(infoStr, "\\", "")
+				}
+
+				if err := json.Unmarshal([]byte(cleanInfo), shareFile); err != nil {
+					fmt.Errorf("failed to parse entry info %q: %w", entry.Info, err)
+				}
+
+				if shareFile.FileSize > 50*1<<20 {
+					chRange := make(chan dto.FileRangeChunk, 100)
+					savePath := filepath.Join("./download", shareFile.FileName)
+					outFile, err := os.OpenFile(savePath, os.O_CREATE|os.O_WRONLY, 0644)
+					r.client.DownloadRange(entry, shareFile, chRange)
+					if err != nil {
+						fmt.Errorf("failed to open file: %w", err)
+					}
+					defer outFile.Close()
+
+					for chunk := range chRange {
+						_, err = outFile.WriteAt(chunk.Content, int64(chunk.Start))
+						if err != nil {
+							fmt.Errorf("failed to write chunk at offset %d: %w", chunk.Start, err)
+						}
+					}
+				} else {
+					content, fileName, _ := r.client.Download(entry, shareFile)
+
+					savePath := filepath.Join("./download", fileName)
+					outFile, err := os.Create(savePath)
+
+					if err != nil {
+						fmt.Errorf("failed to create file: %w", err)
+					}
+
+					_, err = io.Copy(outFile, bytes.NewReader(content))
+
+					if err != nil {
+						fmt.Errorf("failed to save file: %w", err)
+					}
+
+					outFile.Close()
+				}
+
+				_ = r.client.Done(entry)
+			}(entry)
+		}
+	}()
+
+	ticker := time.NewTicker(5 * time.Second)
 	defer ticker.Stop()
 
-	mDNSClient := client.NewMDNS(entriesCh)
+	mDNSClient := client.NewMDNS(rawCh)
 
 	for {
 		select {
 		case <-r.ctx.Done():
 			return
-		case _, ok := <-ticker.C:
-			if !ok {
-				return
-			}
-
+		case <-ticker.C:
 			mDNSClient.Query(r.ctx)
 		}
 	}
