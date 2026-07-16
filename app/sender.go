@@ -2,6 +2,7 @@ package app
 
 import (
 	"context"
+	"encoding/json"
 	"ldrop/dto"
 	"ldrop/server"
 	"ldrop/utils"
@@ -20,7 +21,7 @@ func NewSender(httpServer *server.HTTP, peer *utils.Peer) *Sender {
 	}
 }
 
-func (s *Sender) Send(ctx context.Context, files []*dto.ShareFileDto) {
+func (s *Sender) Send(ctx context.Context, file *dto.ShareFileDto) {
 	deadlineCtx, deadlineCancel := context.WithTimeout(ctx, 5*time.Minute)
 	listener, err := server.NewListener()
 
@@ -30,7 +31,8 @@ func (s *Sender) Send(ctx context.Context, files []*dto.ShareFileDto) {
 		return
 	}
 
-	mDNSServer, err := server.NewMDNS(listener)
+	mDNSPPayload, _ := json.Marshal(file)
+	mDNSServer, err := server.NewMDNS(listener, []string{string(mDNSPPayload)})
 
 	if err != nil {
 		_ = listener.Shutdown()

@@ -8,6 +8,7 @@ import (
 	"ldrop/dto"
 	"os"
 	"os/signal"
+	"strings"
 	"syscall"
 )
 
@@ -36,17 +37,29 @@ func main() {
 			case <-ctx.Done():
 				return
 			case cmd := <-commandChan:
-				switch cmd {
+				trimmed := strings.TrimSpace(cmd)
+
+				if trimmed == "" {
+					continue
+				}
+
+				fields := strings.Fields(trimmed)
+				command := fields[0]
+
+				switch command {
 				case "start":
 					fmt.Println("Starting server...")
 					go di.Receiver.Listen()
 					fmt.Println("Server listen started.")
 				case "send":
 					fmt.Println("Sending...")
-					di.Sender.Send(ctx, []*dto.ShareFileDto{{
-						FilePath: "./",
-						FileName: "text.txt",
-					}})
+					path := strings.TrimSpace(strings.TrimPrefix(trimmed, command))
+
+					if path == "" {
+						continue
+					}
+
+					di.Sender.Send(ctx, dto.NewShareFileDto(path))
 				}
 			}
 		}

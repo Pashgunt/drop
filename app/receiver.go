@@ -54,9 +54,9 @@ func (r *Receiver) Listen() {
 				}
 
 				_ = r.client.Ack(entry)
-				content, _ := r.client.Download(entry)
+				content, fileName, _ := r.client.Download(entry)
 
-				savePath := filepath.Join("./download", "text.txt")
+				savePath := filepath.Join("./download", fileName)
 				outFile, err := os.Create(savePath)
 
 				if err != nil {

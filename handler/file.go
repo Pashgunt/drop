@@ -15,17 +15,18 @@ func NewFileHandler() *FileHandler {
 }
 
 func (h *FileHandler) HandleDownload(w http.ResponseWriter, r *http.Request) {
-	filename := r.URL.Query().Get("file")
+	fileName := r.URL.Query().Get("file_name")
+	filePath := r.URL.Query().Get("file_path")
 
-	if filename == "" {
+	if fileName == "" || filePath == "" {
 		http.Error(w, "File parameter is required", http.StatusBadRequest)
 		return
 	}
 
-	filePath := filepath.Join("./", filename)
+	filePath = filepath.Join(filePath, fileName)
 
 	if _, err := os.Stat(filePath); os.IsNotExist(err) {
-		http.Error(w, fmt.Sprintf("File not found: %s", filename), http.StatusNotFound)
+		http.Error(w, fmt.Sprintf("File not found: %s", fileName), http.StatusNotFound)
 		return
 	}
 
@@ -42,7 +43,7 @@ func (h *FileHandler) HandleDownload(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	w.Header().Set("Content-Disposition", fmt.Sprintf("attachment; filename=\"%s\"", filename))
+	w.Header().Set("Content-Disposition", fmt.Sprintf("attachment; filename=\"%s\"", fileName))
 	w.Header().Set("Content-Type", "application/octet-stream")
 	w.Header().Set("Content-Length", fmt.Sprintf("%d", fileInfo.Size()))
 

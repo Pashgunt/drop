@@ -13,7 +13,7 @@ type MDNS struct {
 	server *mdns.Server
 }
 
-func NewMDNS(listener *Listener) (*MDNS, error) {
+func NewMDNS(listener *Listener, payload []string) (*MDNS, error) {
 	hostname, _ := os.Hostname()
 	zone, err := mdns.NewMDNSService(
 		hostname,
@@ -22,7 +22,7 @@ func NewMDNS(listener *Listener) (*MDNS, error) {
 		"",
 		listener.GetPort(),
 		nil,
-		nil,
+		payload,
 	)
 
 	if err != nil {
