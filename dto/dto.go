@@ -1,8 +1,10 @@
 package dto
 
 import (
+	"encoding/json"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 )
 
@@ -19,6 +21,27 @@ type ShareFileDto struct {
 	FilePath string `json:"file_path"`
 	FileName string `json:"file_name"`
 	FileSize int    `json:"file_size"`
+}
+
+func NewShareFileDtoFromEntry(entryInfo string) *ShareFileDto {
+	shareFile := &ShareFileDto{}
+
+	var cleanInfo string
+
+	if len(entryInfo) > 0 && entryInfo[0] == '"' {
+		unquoted, err := strconv.Unquote(entryInfo)
+		if err == nil {
+			cleanInfo = unquoted
+		} else {
+			cleanInfo = strings.ReplaceAll(entryInfo, "\\", "")
+		}
+	} else {
+		cleanInfo = strings.ReplaceAll(entryInfo, "\\", "")
+	}
+
+	_ = json.Unmarshal([]byte(cleanInfo), shareFile)
+
+	return shareFile
 }
 
 func NewShareFileDto(path string) *ShareFileDto {

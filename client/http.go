@@ -2,6 +2,7 @@ package client
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -64,9 +65,7 @@ func (h *HTTP) Ack(entry *mdns.ServiceEntry) error {
 		return fmt.Errorf("failed to build URL: %w", err)
 	}
 
-	postBody, err := json.Marshal(map[string]string{
-		"name": h.hostname,
-	})
+	postBody, err := json.Marshal(dto.PeerRequest{Name: h.hostname})
 
 	if err != nil {
 		return fmt.Errorf("failed to marshal body: %w", err)
@@ -87,6 +86,26 @@ func (h *HTTP) Ack(entry *mdns.ServiceEntry) error {
 	return nil
 }
 
+func (h *HTTP) DoWithRetry(ctx context.Context, entry *mdns.ServiceEntry, callback func(entry *mdns.ServiceEntry) error, retryCount int) error {
+	var err error
+
+	if err = callback(entry); err != nil {
+		for try := 1; try <= retryCount; try++ {
+			select {
+			case <-ctx.Done():
+				return ctx.Err()
+			case <-time.After(time.Second * time.Duration(try)):
+				if err = callback(entry); err == nil {
+
+					return nil
+				}
+			}
+		}
+	}
+
+	return err
+}
+
 func (h *HTTP) Done(entry *mdns.ServiceEntry) error {
 	preparedUrl, err := h.buildURL(entry, "/done", nil)
 
@@ -94,9 +113,7 @@ func (h *HTTP) Done(entry *mdns.ServiceEntry) error {
 		return fmt.Errorf("failed to build URL: %w", err)
 	}
 
-	postBody, err := json.Marshal(map[string]string{
-		"name": h.hostname,
-	})
+	postBody, err := json.Marshal(dto.PeerRequest{Name: h.hostname})
 
 	if err != nil {
 		return fmt.Errorf("failed to marshal body: %w", err)
@@ -145,11 +162,27 @@ func (h *HTTP) Download(entry *mdns.ServiceEntry, shareFile *dto.ShareFileDto) (
 	return body, shareFile.FileName, nil
 }
 
-func (h *HTTP) DownloadRange(entry *mdns.ServiceEntry, shareFile *dto.ShareFileDto, chRange chan<- dto.FileRangeChunk) error {
-	preparedUrl, err := h.buildURL(entry, "/download", shareFile)
+func (h *HTTP) DownloadWithRetry(ctx context.Context, entry *mdns.ServiceEntry, shareFile *dto.ShareFileDto, retryCount int) ([]byte, string, error) {
+	content, fileName, err := h.Download(entry, shareFile)
+
 	if err != nil {
-		return fmt.Errorf("failed to build URL: %w", err)
+		for try := 1; try <= retryCount; try++ {
+			select {
+			case <-ctx.Done():
+				return nil, "", ctx.Err()
+			case <-time.After(time.Second * time.Duration(try)):
+				if content, fileName, err = h.Download(entry, shareFile); err == nil {
+					return content, fileName, nil
+				}
+			}
+		}
 	}
+
+	return content, fileName, err
+}
+
+func (h *HTTP) DownloadRange(entry *mdns.ServiceEntry, shareFile *dto.ShareFileDto, chRange chan<- dto.FileRangeChunk) {
+	preparedUrl, _ := h.buildURL(entry, "/download", shareFile)
 
 	const chunkSize = 5 * (1 << 20)
 	numChunks := (shareFile.FileSize + chunkSize - 1) / chunkSize
@@ -185,6 +218,4 @@ func (h *HTTP) DownloadRange(entry *mdns.ServiceEntry, shareFile *dto.ShareFileD
 		wg.Wait()
 		close(chRange)
 	}()
-
-	return nil
 }

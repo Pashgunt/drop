@@ -1,18 +1,15 @@
 package app
 
 import (
-	"bytes"
 	"context"
-	"encoding/json"
 	"fmt"
-	"io"
 	"ldrop/client"
 	"ldrop/dto"
+	"ldrop/service"
 	"ldrop/utils"
 	"os"
 	"path/filepath"
 	"strconv"
-	"strings"
 	"sync"
 	"time"
 
@@ -25,6 +22,7 @@ type Receiver struct {
 	mu            sync.Mutex
 	ctx           context.Context
 	ctxCancelFunc context.CancelFunc
+	fileService   *service.FileService
 }
 
 func NewReceiver(ctx context.Context, client *client.HTTP) *Receiver {
@@ -62,37 +60,25 @@ func (r *Receiver) Listen() {
 	go func() {
 		for entry := range newTransferCh {
 			go func(entry *mdns.ServiceEntry) {
-				//todo add try strategy
-				_ = r.client.Ack(entry)
+				const retryCount = 3
 
-				shareFile := &dto.ShareFileDto{}
-
-				infoStr := entry.Info
-				var cleanInfo string
-
-				if len(infoStr) > 0 && infoStr[0] == '"' {
-					unquoted, err := strconv.Unquote(infoStr)
-					if err == nil {
-						cleanInfo = unquoted
-					} else {
-						cleanInfo = strings.ReplaceAll(infoStr, "\\", "")
-					}
-				} else {
-					cleanInfo = strings.ReplaceAll(infoStr, "\\", "")
+				if err := r.client.DoWithRetry(r.ctx, entry, r.client.Ack, retryCount); err != nil {
+					return
 				}
 
-				if err := json.Unmarshal([]byte(cleanInfo), shareFile); err != nil {
-					fmt.Errorf("failed to parse entry info %q: %w", entry.Info, err)
-				}
+				shareFile := dto.NewShareFileDtoFromEntry(entry.Info)
 
 				if shareFile.FileSize > 50*1<<20 {
 					chRange := make(chan dto.FileRangeChunk, 100)
+					r.client.DownloadRange(entry, shareFile, chRange)
+
 					savePath := filepath.Join("./download", shareFile.FileName)
 					outFile, err := os.OpenFile(savePath, os.O_CREATE|os.O_WRONLY, 0644)
-					r.client.DownloadRange(entry, shareFile, chRange)
+
 					if err != nil {
 						fmt.Errorf("failed to open file: %w", err)
 					}
+
 					defer outFile.Close()
 
 					for chunk := range chRange {
@@ -102,25 +88,16 @@ func (r *Receiver) Listen() {
 						}
 					}
 				} else {
-					content, fileName, _ := r.client.Download(entry, shareFile)
+					content, fileName, err := r.client.DownloadWithRetry(r.ctx, entry, shareFile, retryCount)
 
-					savePath := filepath.Join("./download", fileName)
-					outFile, err := os.Create(savePath)
-
-					if err != nil {
-						fmt.Errorf("failed to create file: %w", err)
+					if err == nil {
+						r.fileService.Save(fileName, content)
 					}
-
-					_, err = io.Copy(outFile, bytes.NewReader(content))
-
-					if err != nil {
-						fmt.Errorf("failed to save file: %w", err)
-					}
-
-					outFile.Close()
 				}
 
-				_ = r.client.Done(entry)
+				if err := r.client.DoWithRetry(r.ctx, entry, r.client.Done, retryCount); err != nil {
+					return
+				}
 			}(entry)
 		}
 	}()
