@@ -5,13 +5,17 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 )
 
 type Config struct {
-	DownloadDir string `json:"download_dir"`
-	DeviceName  string `json:"device_name"`
-	Port        int    `json:"port"`
+	DownloadDir     string `json:"download_dir"`
+	DeviceName      string `json:"device_name"`
+	Port            int    `json:"port"`
+	AutoAcceptKnown bool   `json:"auto_accept_known"`
+	StrictTOFU      bool   `json:"strict_tofu"`
+	Notify          bool   `json:"notify"`
 
 	path string
 }
@@ -24,9 +28,12 @@ func Default() *Config {
 		hostname = "ldrop"
 	}
 	return &Config{
-		DownloadDir: downloadDir,
-		DeviceName:  hostname,
-		Port:        0,
+		DownloadDir:     downloadDir,
+		DeviceName:      hostname,
+		Port:            0,
+		AutoAcceptKnown: false,
+		StrictTOFU:      false,
+		Notify:          true,
 	}
 }
 
@@ -120,16 +127,34 @@ func (c *Config) Set(key, value string) error {
 			return fmt.Errorf("port out of range")
 		}
 		c.Port = p
+	case "auto_accept_known":
+		v, err := strconv.ParseBool(value)
+		if err != nil {
+			return fmt.Errorf("auto_accept_known must be true/false: %w", err)
+		}
+		c.AutoAcceptKnown = v
+	case "strict_tofu":
+		v, err := strconv.ParseBool(value)
+		if err != nil {
+			return fmt.Errorf("strict_tofu must be true/false: %w", err)
+		}
+		c.StrictTOFU = v
+	case "notify":
+		v, err := strconv.ParseBool(value)
+		if err != nil {
+			return fmt.Errorf("notify must be true/false: %w", err)
+		}
+		c.Notify = v
 	default:
-		return fmt.Errorf("unknown key %q (known: download_dir, device_name, port)", key)
+		return fmt.Errorf("unknown key %q (known: download_dir, device_name, port, auto_accept_known, strict_tofu, notify)", key)
 	}
 	return nil
 }
 
 func (c *Config) String() string {
 	return fmt.Sprintf(
-		"path:         %s\ndownload_dir: %s\ndevice_name:  %s\nport:         %d",
-		c.path, c.DownloadDir, c.DeviceName, c.Port,
+		"path:              %s\ndownload_dir:      %s\ndevice_name:       %s\nport:              %d\nauto_accept_known: %t\nstrict_tofu:       %t\nnotify:            %t",
+		c.path, c.DownloadDir, c.DeviceName, c.Port, c.AutoAcceptKnown, c.StrictTOFU, c.Notify,
 	)
 }
 

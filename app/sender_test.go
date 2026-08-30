@@ -31,7 +31,7 @@ func TestSender_ConcurrentSendsStayActive(t *testing.T) {
 	fh := handler.NewFileHandler(fs)
 	cfg := &config.Config{DeviceName: "test-sender", Port: 0}
 
-	sender := NewSender(fh, fs, cfg, nil)
+	sender := NewSender(fh, fs, cfg, nil, nil)
 
 	sess1, err := dto.NewShareSession([]string{f1})
 	if err != nil {

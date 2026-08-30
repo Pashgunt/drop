@@ -12,6 +12,7 @@ import (
 	"ldrop/service"
 	"ldrop/utils"
 	"log/slog"
+	"path/filepath"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -30,6 +31,7 @@ type Sender struct {
 	fileService *service.FileService
 	cfg         *config.Config
 	tlsConf     *tls.Config
+	history     *History
 
 	mu     sync.Mutex
 	active map[string]*ActiveSend
@@ -40,12 +42,14 @@ func NewSender(
 	fileService *service.FileService,
 	cfg *config.Config,
 	tlsConf *tls.Config,
+	history *History,
 ) *Sender {
 	return &Sender{
 		fileHandler: fileHandler,
 		fileService: fileService,
 		cfg:         cfg,
 		tlsConf:     tlsConf,
+		history:     history,
 		active:      make(map[string]*ActiveSend),
 	}
 }
@@ -124,6 +128,7 @@ func (s *Sender) Send(ctx context.Context, session *dto.ShareSession) (string, e
 		}
 	}()
 
+	started := time.Now()
 	go func() {
 		select {
 		case <-sendCtx.Done():
@@ -139,11 +144,43 @@ func (s *Sender) Send(ctx context.Context, session *dto.ShareSession) (string, e
 			_ = httpServer.Close(shutdownCtx)
 		}
 		_ = listener.Shutdown()
+		bytesOut, _ := s.snapshotBytes(shortID)
 		s.unregister(shortID)
-		sendCancel()
+
+		if s.history != nil {
+			status := "ok"
+			if cancelled.Load() {
+				status = "cancelled"
+			}
+			path := ""
+			if len(session.Items) > 0 {
+				path = filepath.Dir(session.Items[0].Path)
+			}
+			s.history.Append(HistoryEntry{
+				ID:        shortID,
+				Direction: DirOut,
+				Peer:      "",
+				Name:      session.Name,
+				Items:     len(session.Items),
+				Bytes:     bytesOut,
+				Status:    status,
+				Path:      path,
+				StartedAt: started,
+			})
+		}
 	}()
 
 	return shortID, nil
+}
+
+func (s *Sender) snapshotBytes(id string) (int64, bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	a, ok := s.active[id]
+	if !ok || a.Progress == nil {
+		return 0, false
+	}
+	return a.Progress.Snapshot().Done, true
 }
 
 func (s *Sender) register(session *dto.ShareSession, cancel func()) string {

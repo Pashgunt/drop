@@ -13,10 +13,12 @@ import (
 )
 
 type ActiveTransfer struct {
-	ID       string
-	Session  *dto.ShareSession
-	Progress *utils.Progress
-	cancel   context.CancelFunc
+	ID           string
+	Session      *dto.ShareSession
+	Progress     *utils.Progress
+	CurrentItem  string
+	CurrentIndex int // 1-based
+	cancel       context.CancelFunc
 }
 
 type Offer struct {
@@ -75,6 +77,15 @@ func (m *OfferManager) SetProgress(id string, p *utils.Progress) {
 	defer m.activeMu.Unlock()
 	if a, ok := m.active[id]; ok {
 		a.Progress = p
+	}
+}
+
+func (m *OfferManager) SetCurrentItem(id, item string, index int) {
+	m.activeMu.Lock()
+	defer m.activeMu.Unlock()
+	if a, ok := m.active[id]; ok {
+		a.CurrentItem = item
+		a.CurrentIndex = index
 	}
 }
 

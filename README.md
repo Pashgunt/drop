@@ -46,59 +46,70 @@ go build -o ldrop .
 - `-n <name>` — переопределить имя устройства.
 - `-p <port>` — переопределить порт (`0` = свободный от ОС).
 - `-repl` — использовать классический line-based REPL вместо TUI (по умолчанию TUI).
+- `-v` — verbose (debug) логи.
 
 ### Терминальный интерфейс
 
-По умолчанию `./ldrop` открывает TUI. Три панели: Pending (offers ждут
-решения), Receiving (активные приёмы с прогресс-баром), Sending (активные
-раздачи). Ниже — лог событий, внизу — статус-строка.
+По умолчанию `./ldrop` открывает TUI. Панели:
+
+- **Peers** — устройства, чей mDNS-анонс виден за последние 30 сек.
+- **Pending** — офферы, ждущие accept/reject (с badge: `known` / `NEW` / `!! CHANGED`).
+- **Receiving** — активные приёмы, прогресс-бар + текущий item.
+- **Sending** — активные раздачи, тот же прогресс-бар.
+- **History** — последние 200 передач (in/out, статус, куда сохранено).
+
+Ниже — прокручиваемый Log, внизу — статус-строка (короткий fingerprint
+устройства + подсказки).
 
 ```sh
 ./ldrop           # TUI (по умолчанию)
 ./ldrop -repl     # классический REPL
 ```
 
-Клавиши:
+Клавиши TUI:
 
-| Клавиша         | Действие                                     |
-|-----------------|----------------------------------------------|
-| `Tab`/`Shift+Tab` | переключение фокуса между панелями         |
-| `↑` / `↓` / `k` / `j` | перемещение курсора                    |
-| `s`             | ввод путей для отправки (Enter, Esc — отмена) |
-| `a` / `r`       | принять / отклонить выбранный offer          |
-| `A` / `R`       | принять / отклонить все pending              |
-| `c`             | отменить выбранную активную передачу         |
-| `:`             | ввести команду (`send`, `cancel`, `accept`, `reject`) |
-| `?`             | краткая справка в статус-строке              |
-| `q` / `Ctrl+C`  | выход                                        |
+| Клавиша              | Действие                                           |
+|----------------------|----------------------------------------------------|
+| `Tab` / `Shift+Tab`  | переключение фокуса между панелями                 |
+| `↑` / `↓` / `k` / `j`| курсор в панели                                    |
+| `PgUp` / `PgDn`      | скролл лога, `Home`/`End` — верх/низ               |
+| `s`                  | файловый пикер (Enter — выбрать, Esc — отменить)   |
+| `S`                  | ввод пути текстом                                  |
+| `a` / `r`            | accept / reject выбранного оффера                  |
+| `A` / `R`            | accept / reject всех pending                       |
+| `c`                  | отменить выбранную передачу                        |
+| `f`                  | forget device (снять fingerprint из known_hosts)   |
+| `:`                  | свободный ввод: `send`/`cancel`/`accept`/`reject`/`forget` |
+| `?`                  | краткая справка в статус-строке                    |
+| `q` / `Ctrl+C`       | выход (спросит подтверждение при активных передачах)|
 
-В TUI-режиме приёмник стартует автоматически; периодические принты
-прогресса заглушаются, состояние берётся из `Progress.Snapshot()`.
+Приёмник в TUI стартует автоматически. Системная нотификация на новый
+offer (`terminal-notifier` на macOS / `notify-send` на Linux) — если
+поставлены; иначе тихо пропускается.
 
-### Команды
+### Команды REPL
 
 | Команда                          | Описание                                              |
 |----------------------------------|-------------------------------------------------------|
-| `start`                          | начать слушать раздачи                                |
-| `send <path> [<path> ...]`       | расшарить файлы/папки одной сессией                   |
-| `pending`                        | список раздач, ждущих подтверждения                   |
-| `accept [<id>\|all]`             | принять раздачу                                       |
-| `reject [<id>\|all]`             | отклонить раздачу                                     |
-| `active`                         | список активных передач (приём + раздача)             |
-| `cancel [<id>\|all]`             | отменить активную передачу                            |
-| `config`                         | показать текущий конфиг                               |
-| `config edit`                    | открыть конфиг в `$EDITOR`                            |
-| `config set <key> <value>`       | задать поле (`download_dir` / `device_name` / `port`) |
-| `help`                           | краткая справка                                       |
+| `start`                          | start listening for shares                            |
+| `send <path> [<path> ...]`       | share files/folders as one session                    |
+| `pending`                        | offers awaiting decision                              |
+| `accept [<id>\|all]`             | accept an offer                                       |
+| `reject [<id>\|all]`             | reject an offer                                       |
+| `active`                         | active transfers                                      |
+| `cancel [<id>\|all]`             | cancel an active transfer                             |
+| `peers`                          | peers seen on the LAN                                 |
+| `history`                        | recent transfers                                      |
+| `forget <device>`                | remove a device fingerprint                           |
+| `config` / `config edit` / `config set <k> <v>` | show / edit / set config              |
 
-Пути с пробелами берутся в двойные кавычки:
+Пути с пробелами — в двойных кавычках:
 
 ```
 send "My Docs" ./photo.jpg /tmp/big.iso
 ```
 
-`id` в командах — короткая форма (первые 8 hex). Уникальный префикс тоже
-работает.
+`id` в командах — короткая форма (первые 8 hex). Уникальный префикс тоже работает.
 
 ## Конфиг
 
@@ -112,11 +123,24 @@ send "My Docs" ./photo.jpg /tmp/big.iso
 
 ```json
 {
-  "download_dir": "~/Downloads/ldrop",
-  "device_name":  "hostname",
-  "port":         0
+  "download_dir":       "~/Downloads/ldrop",
+  "device_name":        "hostname",
+  "port":               0,
+  "auto_accept_known":  false,
+  "strict_tofu":        false,
+  "notify":             true
 }
 ```
+
+- `auto_accept_known` — автопринятие оффера, если fingerprint отправителя
+  уже в `known_hosts.json`.
+- `strict_tofu` — автоотклонение при `!! CHANGED`.
+- `notify` — системные нотификации на новый offer.
+
+Рядом с `config.json` лежат:
+
+- `cert.pem` / `key.pem` — стабильная TLS-identity устройства (10 лет).
+- `known_hosts.json` — TOFU-таблица `device_name → fingerprint`.
 
 `~` в `download_dir` разворачивается в домашнюю папку.
 

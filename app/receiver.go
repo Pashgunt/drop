@@ -10,6 +10,7 @@ import (
 	"hash"
 	"io"
 	"ldrop/client"
+	"ldrop/config"
 	"ldrop/dto"
 	"ldrop/service"
 	"ldrop/utils"
@@ -31,6 +32,9 @@ type Receiver struct {
 	fileService   *service.FileService
 	offers        *OfferManager
 	known         *utils.KnownHosts
+	peers         *PeerTracker
+	history       *History
+	cfg           *config.Config
 	isSelf        func(sessionID string) bool
 }
 
@@ -40,6 +44,9 @@ func NewReceiver(
 	fileService *service.FileService,
 	offers *OfferManager,
 	known *utils.KnownHosts,
+	peers *PeerTracker,
+	history *History,
+	cfg *config.Config,
 	isSelf func(sessionID string) bool,
 ) *Receiver {
 	ctxReceiver, cancelReceiver := context.WithCancel(ctx)
@@ -56,6 +63,9 @@ func NewReceiver(
 		fileService:   fileService,
 		offers:        offers,
 		known:         known,
+		peers:         peers,
+		history:       history,
+		cfg:           cfg,
 		isSelf:        isSelf,
 	}
 }
@@ -73,19 +83,26 @@ func (r *Receiver) Listen() {
 			if err != nil {
 				continue
 			}
+
+			// Track ALL ldrop entries as peers (including our own), so users
+			// can see who's around even before anyone shares.
+			if r.peers != nil {
+				name := senderName(entry)
+				r.peers.See(name, entry.Host, entry.Port)
+			}
+
 			if r.isSelf(summary.SessionID) {
 				continue
 			}
 
 			key := entry.Name + entry.Host + strconv.Itoa(entry.Port)
-
 			if !r.dedup.Add(key) {
 				continue
 			}
 
 			select {
 			case newTransferCh <- entry:
-				slog.Info("новая раздача", "key", key)
+				slog.Info("new share", "key", key)
 			case <-r.ctx.Done():
 				return
 			}
@@ -114,6 +131,7 @@ func (r *Receiver) Listen() {
 }
 
 func (r *Receiver) handleTransfer(entry *mdns.ServiceEntry) {
+	started := time.Now()
 	if err := r.client.DoWithRetry(r.ctx, entry, r.client.Ack, utils.RetryCount); err != nil {
 		slog.Error("ack failed", "err", err)
 		return
@@ -131,7 +149,6 @@ func (r *Receiver) handleTransfer(entry *mdns.ServiceEntry) {
 		return
 	}
 
-	// Fingerprint был захвачен в client.Ack на TLS-handshake.
 	fp := r.client.Fingerprint(entry)
 	from := senderName(entry)
 	trust := ""
@@ -141,21 +158,43 @@ func (r *Receiver) handleTransfer(entry *mdns.ServiceEntry) {
 	offer := r.offers.Add(session, entry, from, fp, trust)
 	logOffer(offer)
 
+	// Optional OS notification for a new offer.
+	if r.cfg != nil && r.cfg.Notify {
+		utils.Notify(
+			fmt.Sprintf("ldrop: offer from %s", from),
+			fmt.Sprintf("%s (%d items)", session.Name, len(session.Items)),
+		)
+	}
+
+	// Auto-decision based on config.
+	switch {
+	case r.cfg != nil && r.cfg.StrictTOFU && trust == "changed":
+		if offer.Decide(false) {
+			slog.Warn("auto-rejected: fingerprint changed", "id", offer.ID, "peer", from)
+		}
+	case r.cfg != nil && r.cfg.AutoAcceptKnown && trust == "known":
+		if offer.Decide(true) {
+			slog.Info("auto-accepted: known peer", "id", offer.ID, "peer", from)
+		}
+	}
+
 	accepted, err := offer.Wait(r.ctx)
 	r.offers.Remove(offer.ID)
 	if err != nil {
+		r.appendHistory(offer, from, "cancelled", "", started)
 		return
 	}
 
 	if !accepted {
-		slog.Info("отклонено", "id", offer.ID)
+		slog.Info("rejected", "id", offer.ID)
 		if err := r.client.DoWithRetry(r.ctx, entry, r.client.Done, utils.RetryCount); err != nil {
 			slog.Error("done failed", "err", err)
 		}
+		r.appendHistory(offer, from, "rejected", "", started)
 		return
 	}
 
-	// TOFU: на accept сохраняем fingerprint (при новом или изменённом).
+	// TOFU: persist fingerprint on new or changed.
 	if r.known != nil && fp != "" && (trust == "" || trust == "changed") {
 		if err := r.known.Set(from, fp); err != nil {
 			slog.Warn("save known host", "err", err)
@@ -169,27 +208,59 @@ func (r *Receiver) handleTransfer(entry *mdns.ServiceEntry) {
 		transferCancel()
 	}()
 
-	slog.Info("скачиваю", "id", offer.ID, "name", session.Name, "items", len(session.Items))
+	slog.Info("downloading", "id", offer.ID, "name", session.Name, "items", len(session.Items))
 
-	for _, item := range session.Items {
+	for i, item := range session.Items {
+		r.offers.SetCurrentItem(offer.ID, item.Name, i+1)
 		if err := r.downloadItem(transferCtx, entry, session.SessionID, offer.ID, item); err != nil {
+			status := "failed"
 			if errors.Is(err, context.Canceled) || errors.Is(transferCtx.Err(), context.Canceled) {
-				slog.Info("отменено", "id", offer.ID)
+				status = "cancelled"
+				slog.Info("cancelled", "id", offer.ID)
 			} else {
-				slog.Error("ошибка", "id", offer.ID, "err", err)
+				slog.Error("error", "id", offer.ID, "err", err)
 			}
 			if err := r.client.DoWithRetry(r.ctx, entry, r.client.Done, utils.RetryCount); err != nil {
 				slog.Error("done failed", "err", err)
 			}
+			r.appendHistory(offer, from, status, r.fileService.DownloadDir(), started)
 			return
 		}
 	}
 
 	if err := r.client.DoWithRetry(r.ctx, entry, r.client.Done, utils.RetryCount); err != nil {
 		slog.Error("done failed", "err", err)
+		r.appendHistory(offer, from, "failed", r.fileService.DownloadDir(), started)
 		return
 	}
-	slog.Info("готово", "id", offer.ID)
+	slog.Info("done", "id", offer.ID)
+	r.appendHistory(offer, from, "ok", r.fileService.DownloadDir(), started)
+}
+
+func (r *Receiver) appendHistory(offer *Offer, from, status, path string, started time.Time) {
+	if r.history == nil {
+		return
+	}
+	bytes := int64(0)
+	if a := offer; a != nil && a.Session != nil {
+		for _, it := range a.Session.Items {
+			if it.Size > 0 {
+				bytes += it.Size
+			}
+		}
+	}
+	r.history.Append(HistoryEntry{
+		ID:        offer.ID,
+		Direction: DirIn,
+		Peer:      from,
+		Name:      offer.Session.Name,
+		Items:     len(offer.Session.Items),
+		Bytes:     bytes,
+		Status:    status,
+		Path:      path,
+		StartedAt: started,
+		EndedAt:   time.Now(),
+	})
 }
 
 func (r *Receiver) downloadItem(ctx context.Context, entry *mdns.ServiceEntry, sessionID, offerID string, item *dto.ShareItem) error {
@@ -209,10 +280,6 @@ func (r *Receiver) downloadFile(ctx context.Context, entry *mdns.ServiceEntry, s
 	prog.Start()
 	defer prog.Stop()
 
-	// .part staging + resume:
-	// - <name>.part — недокачанный файл.
-	// - <name>.part.meta — sha256+size источника; если совпадают,
-	//   продолжаем с текущего размера .part через Range.
 	finalPath := filepath.Join(r.fileService.DownloadDir(), filepath.Clean(item.Name))
 	if err := os.MkdirAll(filepath.Dir(finalPath), 0o755); err != nil {
 		return fmt.Errorf("create parent dir: %w", err)
@@ -227,11 +294,9 @@ func (r *Receiver) downloadFile(ctx context.Context, entry *mdns.ServiceEntry, s
 			return fmt.Errorf("write meta: %w", err)
 		}
 	} else {
-		slog.Info("возобновление", "item", item.Name, "from", startAt, "total", item.Size)
+		slog.Info("resuming", "item", item.Name, "from", startAt, "total", item.Size)
 	}
 
-	// Открываем .part на дозапись. O_APPEND гарантирует, что каждая
-	// Write идёт в конец, даже если параллельно кто-то дописывает.
 	out, err := os.OpenFile(partPath, os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o644)
 	if err != nil {
 		return fmt.Errorf("open part: %w", err)
@@ -243,7 +308,6 @@ func (r *Receiver) downloadFile(ctx context.Context, entry *mdns.ServiceEntry, s
 		}
 	}()
 
-	// Hasher нужен для e2e sha256. При resume — засеиваем содержимым .part.
 	var hasher hash.Hash
 	if item.Sha256 != "" {
 		hasher = sha256.New()
@@ -298,15 +362,29 @@ func (r *Receiver) downloadFile(ctx context.Context, entry *mdns.ServiceEntry, s
 	return nil
 }
 
+func (r *Receiver) downloadDir(ctx context.Context, entry *mdns.ServiceEntry, sessionID, offerID string, item *dto.ShareItem) error {
+	prog := utils.NewProgress(fmt.Sprintf("[%s] %s", offerID, item.Name), -1)
+	r.offers.SetProgress(offerID, prog)
+	prog.Start()
+	defer prog.Stop()
+
+	body, err := r.client.DownloadArchive(ctx, entry, sessionID, item.ItemID)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = body.Close() }()
+
+	return r.fileService.ExtractDirArchive(item.Name, prog.Reader(body))
+}
+
 type partMeta struct {
 	Sha256 string `json:"sha256"`
 	Size   int64  `json:"size"`
 }
 
-// resumeOffset возвращает offset для Range-запроса. 0 = начинать с нуля.
 func resumeOffset(partPath, metaPath string, item *dto.ShareItem) int64 {
 	if item.Sha256 == "" {
-		return 0 // без хеша не рискуем — начинаем сначала
+		return 0
 	}
 	metaRaw, err := os.ReadFile(metaPath)
 	if err != nil {
@@ -350,21 +428,6 @@ func seedHasher(h hash.Hash, partPath string, upTo int64) error {
 	return err
 }
 
-func (r *Receiver) downloadDir(ctx context.Context, entry *mdns.ServiceEntry, sessionID, offerID string, item *dto.ShareItem) error {
-	prog := utils.NewProgress(fmt.Sprintf("[%s] %s", offerID, item.Name), -1)
-	r.offers.SetProgress(offerID, prog)
-	prog.Start()
-	defer prog.Stop()
-
-	body, err := r.client.DownloadArchive(ctx, entry, sessionID, item.ItemID)
-	if err != nil {
-		return err
-	}
-	defer func() { _ = body.Close() }()
-
-	return r.fileService.ExtractDirArchive(item.Name, prog.Reader(body))
-}
-
 func senderName(entry *mdns.ServiceEntry) string {
 	name := entry.Name
 	if i := strings.Index(name, "."); i > 0 {
@@ -380,7 +443,7 @@ func senderName(entry *mdns.ServiceEntry) string {
 }
 
 func logOffer(o *Offer) {
-	slog.Info("предложение",
+	slog.Info("offer",
 		"id", o.ID, "from", o.From, "name", o.Session.Name,
 		"items", len(o.Session.Items),
 	)

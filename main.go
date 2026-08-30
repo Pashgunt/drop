@@ -172,9 +172,8 @@ func handleCommand(ctx context.Context, di *app.DI, cfg *config.Config, startOnc
 
 	case "start":
 		startOnce.Do(func() {
-			fmt.Println("Starting server...")
+			fmt.Println("Listening for shares...")
 			go di.Receiver.Listen()
-			fmt.Println("Server listen started.")
 		})
 
 	case "send":
@@ -193,22 +192,22 @@ func handleCommand(ctx context.Context, di *app.DI, cfg *config.Config, startOnc
 			fmt.Println(err)
 			return
 		}
-		fmt.Printf("Sending %d item(s)...\n", len(session.Items))
+		fmt.Printf("Sharing %d item(s)...\n", len(session.Items))
 		id, err := di.Sender.Send(ctx, session)
 		if err != nil {
 			fmt.Println(err)
 			return
 		}
-		fmt.Printf("Раздача [%s] запущена (cancel %s для отмены)\n", id, id)
+		fmt.Printf("Share [%s] started (cancel %s to abort)\n", id, id)
 
 	case "pending":
 		offers := di.Offers.List()
 		if len(offers) == 0 {
-			fmt.Println("нет ожидающих раздач")
+			fmt.Println("no pending offers")
 			return
 		}
 		for _, o := range offers {
-			fmt.Printf("  [%s] от %s: %s (элементов: %d)\n",
+			fmt.Printf("  [%s] from %s: %s (%d items)\n",
 				o.ID, o.From, o.Session.Name, len(o.Session.Items))
 		}
 
@@ -222,16 +221,48 @@ func handleCommand(ctx context.Context, di *app.DI, cfg *config.Config, startOnc
 		sends := di.Sender.List()
 		recvs := di.Offers.ActiveList()
 		if len(sends) == 0 && len(recvs) == 0 {
-			fmt.Println("нет активных передач")
+			fmt.Println("no active transfers")
 			return
 		}
 		for _, a := range sends {
-			fmt.Printf("  [%s] раздача: %s (элементов: %d)\n",
+			fmt.Printf("  [%s] send: %s (%d items)\n",
 				a.ID, a.Session.Name, len(a.Session.Items))
 		}
 		for _, a := range recvs {
-			fmt.Printf("  [%s] приём:   %s (элементов: %d)\n",
+			fmt.Printf("  [%s] recv: %s (%d items)\n",
 				a.ID, a.Session.Name, len(a.Session.Items))
+		}
+
+	case "peers":
+		if di.Peers == nil {
+			return
+		}
+		peers := di.Peers.List()
+		if len(peers) == 0 {
+			fmt.Println("no peers seen recently")
+			return
+		}
+		for _, p := range peers {
+			fmt.Printf("  %s %s\n", p.DeviceName, p.Host)
+		}
+
+	case "history":
+		if di.History == nil {
+			return
+		}
+		for _, e := range di.History.List() {
+			fmt.Printf("  %s %s %s (%d items, %d bytes) %s\n",
+				e.EndedAt.Format("15:04:05"), e.Direction, e.Name, e.Items, e.Bytes, e.Status)
+		}
+
+	case "forget":
+		if len(fields) < 2 {
+			fmt.Println("forget: need device name")
+			return
+		}
+		if di.KnownHosts != nil {
+			_ = di.KnownHosts.Set(fields[1], "")
+			fmt.Printf("forgot %s\n", fields[1])
 		}
 
 	case "cancel":
@@ -263,7 +294,7 @@ func handleCommand(ctx context.Context, di *app.DI, cfg *config.Config, startOnc
 				return
 			}
 			fmt.Println(cfg)
-			fmt.Println("(изменения вступят при следующем перезапуске)")
+			fmt.Println("(changes take effect on next start)")
 		default:
 			fmt.Println("usage: config | config edit | config set <key> <value>")
 		}
@@ -287,40 +318,44 @@ func editConfig(cfg *config.Config) error {
 
 func printHelp() {
 	fmt.Println("commands:")
-	fmt.Println("  start                                  — начать слушать раздачи")
-	fmt.Println("  send <path> [<path> ...]               — расшарить файлы/папки одной сессией")
-	fmt.Println("                                           (папки жмутся lz4 на лету;")
-	fmt.Println("                                            пути с пробелами — в кавычках)")
-	fmt.Println("  pending                                — список раздач, ждущих решения")
-	fmt.Println("  accept [<id>|all]                      — принять раздачу")
-	fmt.Println("  reject [<id>|all]                      — отклонить раздачу")
-	fmt.Println("  active                                 — список активных передач (приём + раздача)")
-	fmt.Println("  cancel [<id>|all]                      — отменить активную передачу")
-	fmt.Println("  config                                 — показать текущий конфиг")
-	fmt.Println("  config edit                            — открыть конфиг в $EDITOR")
-	fmt.Println("  config set <key> <value>               — задать поле (download_dir | device_name | port)")
-	fmt.Println("  help                                   — эта справка")
+	fmt.Println("  start                                  — start listening for shares")
+	fmt.Println("  send <path> [<path> ...]               — share files/folders as one session")
+	fmt.Println("                                           (folders streamed as lz4; quote paths with spaces)")
+	fmt.Println("  pending                                — list offers awaiting a decision")
+	fmt.Println("  accept [<id>|all]                      — accept an offer")
+	fmt.Println("  reject [<id>|all]                      — reject an offer")
+	fmt.Println("  active                                 — active transfers (recv + send)")
+	fmt.Println("  cancel [<id>|all]                      — cancel an active transfer")
+	fmt.Println("  peers                                  — peers seen on the LAN")
+	fmt.Println("  history                                — recent transfers")
+	fmt.Println("  forget <device>                        — remove a device fingerprint")
+	fmt.Println("  config                                 — show current config")
+	fmt.Println("  config edit                            — open config in $EDITOR")
+	fmt.Println("  config set <key> <value>               — set a field")
+	fmt.Println("                                           (download_dir | device_name | port |")
+	fmt.Println("                                            auto_accept_known | strict_tofu | notify)")
+	fmt.Println("  help                                   — this help")
 	fmt.Println()
 	fmt.Println("flags at start:")
-	fmt.Println("  -config <path>  -d <dir>  -n <name>  -p <port>")
+	fmt.Println("  -config <path>  -d <dir>  -n <name>  -p <port>  -repl  -v")
 	fmt.Println()
 }
 
 func handleDecision(di *app.DI, fields []string, accept bool) {
-	verb := "принять"
+	verb := "accept"
 	if !accept {
-		verb = "отклонить"
+		verb = "reject"
 	}
 
 	offers := di.Offers.List()
 	if len(offers) == 0 {
-		fmt.Printf("нечего %s\n", verb)
+		fmt.Printf("nothing to %s\n", verb)
 		return
 	}
 
 	if len(fields) < 2 {
 		if len(offers) != 1 {
-			fmt.Printf("уточните id (%s <id> | %s all)\n", fields[0], fields[0])
+			fmt.Printf("specify id (%s <id> | %s all)\n", fields[0], fields[0])
 			return
 		}
 		decideOne(offers[0], accept)
@@ -336,7 +371,7 @@ func handleDecision(di *app.DI, fields []string, accept bool) {
 
 	o, ok := di.Offers.Find(fields[1])
 	if !ok {
-		fmt.Printf("не найдено или неоднозначно: %s\n", fields[1])
+		fmt.Printf("not found or ambiguous: %s\n", fields[1])
 		return
 	}
 	decideOne(o, accept)
@@ -347,13 +382,13 @@ func handleCancel(di *app.DI, fields []string) {
 	recvs := di.Offers.ActiveList()
 	total := len(sends) + len(recvs)
 	if total == 0 {
-		fmt.Println("нет активных передач")
+		fmt.Println("no active transfers")
 		return
 	}
 
 	if len(fields) < 2 {
 		if total != 1 {
-			fmt.Println("уточните id (cancel <id> | cancel all)")
+			fmt.Println("specify id (cancel <id> | cancel all)")
 			return
 		}
 		if len(sends) == 1 {
@@ -375,25 +410,25 @@ func handleCancel(di *app.DI, fields []string) {
 	}
 
 	if id, ok := di.Offers.CancelActive(fields[1]); ok {
-		fmt.Printf("[%s] приём отменён\n", id)
+		fmt.Printf("[%s] recv cancelled\n", id)
 		return
 	}
 	if id, ok := di.Sender.Cancel(fields[1]); ok {
-		fmt.Printf("[%s] раздача отменена\n", id)
+		fmt.Printf("[%s] send cancelled\n", id)
 		return
 	}
-	fmt.Printf("не найдено или неоднозначно: %s\n", fields[1])
+	fmt.Printf("not found or ambiguous: %s\n", fields[1])
 }
 
 func cancelSend(di *app.DI, id string) {
 	if realID, ok := di.Sender.Cancel(id); ok {
-		fmt.Printf("[%s] раздача отменена\n", realID)
+		fmt.Printf("[%s] send cancelled\n", realID)
 	}
 }
 
 func cancelRecv(di *app.DI, id string) {
 	if realID, ok := di.Offers.CancelActive(id); ok {
-		fmt.Printf("[%s] приём отменён\n", realID)
+		fmt.Printf("[%s] recv cancelled\n", realID)
 	}
 }
 
@@ -403,7 +438,7 @@ func decideOne(o *app.Offer, accept bool) {
 		action = "rejected"
 	}
 	if !o.Decide(accept) {
-		fmt.Printf("[%s] уже решено\n", o.ID)
+		fmt.Printf("[%s] already decided\n", o.ID)
 		return
 	}
 	fmt.Printf("[%s] %s\n", o.ID, action)
