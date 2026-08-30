@@ -17,8 +17,8 @@ import (
 	"time"
 
 	"github.com/hashicorp/mdns"
+	"github.com/quic-go/quic-go"
 	"github.com/quic-go/quic-go/http3"
-	"golang.org/x/sync/errgroup"
 )
 
 type HTTP struct {
@@ -35,6 +35,11 @@ func NewHTTP(deviceName string) *HTTP {
 		TLSClientConfig: &tls.Config{
 			InsecureSkipVerify: true,
 			NextProtos:         []string{"h3"},
+		},
+		QUICConfig: &quic.Config{
+			MaxStreamReceiveWindow:     utils.QUICStreamRecvWindow,
+			MaxConnectionReceiveWindow: utils.QUICConnRecvWindow,
+			KeepAlivePeriod:            utils.QUICKeepAlive,
 		},
 	}
 
@@ -175,59 +180,6 @@ func (h *HTTP) Download(ctx context.Context, entry *mdns.ServiceEntry, sessionID
 	return resp.Body, nil
 }
 
-// DownloadRange fetches the file in parallel range requests, writing
-// each chunk at the correct offset directly into out. onProgress (nullable)
-// is called after each successful WriteAt with the byte count.
-func (h *HTTP) DownloadRange(ctx context.Context, entry *mdns.ServiceEntry, sessionID string, item *dto.ShareItem, out *os.File, onProgress func(int64)) error {
-	preparedUrl, err := h.buildURL(entry, "/download", map[string]string{
-		"session_id": sessionID,
-		"item_id":    item.ItemID,
-	})
-	if err != nil {
-		return fmt.Errorf("build URL: %w", err)
-	}
-
-	const chunkSize int64 = utils.ChunkSize
-	numChunks := (item.Size + chunkSize - 1) / chunkSize
-
-	g, gctx := errgroup.WithContext(ctx)
-	g.SetLimit(utils.MaxRangeParallel)
-
-	for i := int64(0); i < numChunks; i++ {
-		start := i * chunkSize
-		end := start + chunkSize - 1
-		if end >= item.Size {
-			end = item.Size - 1
-		}
-
-		g.Go(func() error {
-			req, err := http.NewRequestWithContext(gctx, http.MethodGet, preparedUrl, nil)
-			if err != nil {
-				return fmt.Errorf("new request: %w", err)
-			}
-			req.Header.Set("Range", fmt.Sprintf("bytes=%d-%d", start, end))
-
-			resp, err := h.client.Do(req)
-			if err != nil {
-				return fmt.Errorf("request failed: %w", err)
-			}
-			defer func() { _ = resp.Body.Close() }()
-
-			if resp.StatusCode != http.StatusPartialContent && resp.StatusCode != http.StatusOK {
-				return fmt.Errorf("unexpected status code: %d", resp.StatusCode)
-			}
-
-			writer := &offsetWriter{file: out, off: start, onProgress: onProgress}
-			if _, err := io.Copy(writer, resp.Body); err != nil {
-				return fmt.Errorf("copy chunk: %w", err)
-			}
-			return nil
-		})
-	}
-
-	return g.Wait()
-}
-
 // DownloadArchive streams the LZ4-compressed tar for a directory item.
 // Caller must close the reader.
 func (h *HTTP) DownloadArchive(ctx context.Context, entry *mdns.ServiceEntry, sessionID, itemID string) (io.ReadCloser, error) {
@@ -257,20 +209,3 @@ func (h *HTTP) DownloadArchive(ctx context.Context, entry *mdns.ServiceEntry, se
 	return resp.Body, nil
 }
 
-// offsetWriter writes sequentially into a file at an increasing offset
-// using pwrite so parallel range downloads don't fight over the file
-// cursor.
-type offsetWriter struct {
-	file       *os.File
-	off        int64
-	onProgress func(int64)
-}
-
-func (w *offsetWriter) Write(p []byte) (int, error) {
-	n, err := w.file.WriteAt(p, w.off)
-	w.off += int64(n)
-	if w.onProgress != nil && n > 0 {
-		w.onProgress(int64(n))
-	}
-	return n, err
-}

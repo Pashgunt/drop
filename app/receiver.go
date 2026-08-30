@@ -162,16 +162,8 @@ func (r *Receiver) downloadFile(ctx context.Context, entry *mdns.ServiceEntry, s
 	prog.Start()
 	defer prog.Stop()
 
-	if item.Size > utils.RangeThreshold {
-		out, err := r.fileService.OpenSaveFile(item.Name)
-		if err != nil {
-			return err
-		}
-		defer func() { _ = out.Close() }()
-
-		return r.client.DownloadRange(ctx, entry, sessionID, item, out, prog.Add)
-	}
-
+	// Один QUIC-стрим на файл: мультиплексирование и flow-control делает
+	// сам транспорт, множественные Range-запросы только добавляли оверхед.
 	var body io.ReadCloser
 	err := r.client.DoWithRetry(ctx, entry, func(e *mdns.ServiceEntry) error {
 		b, err := r.client.Download(ctx, e, sessionID, item.ItemID)

@@ -5,8 +5,10 @@ import (
 	"errors"
 	"fmt"
 	"ldrop/handler"
+	"ldrop/utils"
 	"net/http"
 
+	"github.com/quic-go/quic-go"
 	"github.com/quic-go/quic-go/http3"
 )
 
@@ -29,7 +31,8 @@ func NewHTTP(
 	server.registerRoutes(mux)
 
 	server.server = &http3.Server{
-		Handler: mux,
+		Handler:    mux,
+		QUICConfig: quicConfig(),
 	}
 
 	return server
@@ -59,4 +62,12 @@ func (s *HTTP) Close(ctx context.Context) error {
 // Используется при отмене раздачи, чтобы получатель сразу увидел EOF.
 func (s *HTTP) ForceClose() error {
 	return s.server.Close()
+}
+
+func quicConfig() *quic.Config {
+	return &quic.Config{
+		MaxStreamReceiveWindow:     utils.QUICStreamRecvWindow,
+		MaxConnectionReceiveWindow: utils.QUICConnRecvWindow,
+		KeepAlivePeriod:            utils.QUICKeepAlive,
+	}
 }

@@ -24,6 +24,10 @@ func NewListener(port int) (*Listener, error) {
 	if err != nil {
 		return nil, err
 	}
+	// Best-effort: OS может ограничить сверху (см. sysctl net.inet.udp.recvspace).
+	_ = conn.SetReadBuffer(utils.UDPBufferSize)
+	_ = conn.SetWriteBuffer(utils.UDPBufferSize)
+
 	tlsConf, err := utils.GenerateSelfSignedTLS()
 	if err != nil {
 		_ = conn.Close()
