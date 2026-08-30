@@ -4,31 +4,32 @@ import (
 	"fmt"
 	"io"
 	"ldrop/dto"
-	"ldrop/utils"
 	"os"
 	"path/filepath"
 	"sync"
 )
 
 type FileService struct {
-	mu     sync.RWMutex
-	shared map[string]*dto.ShareFileDto
+	mu          sync.RWMutex
+	shared      map[string]*dto.ShareFileDto
+	downloadDir string
 }
 
-func NewFileService() *FileService {
+func NewFileService(downloadDir string) *FileService {
 	return &FileService{
-		shared: make(map[string]*dto.ShareFileDto),
+		shared:      make(map[string]*dto.ShareFileDto),
+		downloadDir: downloadDir,
 	}
 }
 
 // OpenSaveFile creates (or truncates) the destination file inside the
-// download dir and returns it. Caller is responsible for closing.
+// configured download dir and returns it. Caller is responsible for closing.
 func (fs *FileService) OpenSaveFile(fileName string) (*os.File, error) {
-	if err := os.MkdirAll(utils.DownloadDir, 0o755); err != nil {
+	if err := os.MkdirAll(fs.downloadDir, 0o755); err != nil {
 		return nil, fmt.Errorf("create download dir: %w", err)
 	}
 
-	savePath := filepath.Join(utils.DownloadDir, filepath.Base(fileName))
+	savePath := filepath.Join(fs.downloadDir, filepath.Base(fileName))
 
 	f, err := os.OpenFile(savePath, os.O_CREATE|os.O_TRUNC|os.O_WRONLY, 0o644)
 	if err != nil {

@@ -1,19 +1,22 @@
 package server
 
-import "net"
+import (
+	"fmt"
+	"net"
+)
 
 type Listener struct {
 	listener net.Listener
 }
 
-func NewListener() (*Listener, error) {
-	listener, err := net.Listen("tcp", ":0")
-
+// NewListener binds a TCP listener on the given port. Port 0 lets the
+// OS pick a free port.
+func NewListener(port int) (*Listener, error) {
+	l, err := net.Listen("tcp", fmt.Sprintf(":%d", port))
 	if err != nil {
 		return nil, err
 	}
-
-	return &Listener{listener: listener}, nil
+	return &Listener{listener: l}, nil
 }
 
 func (l *Listener) GetPort() int {

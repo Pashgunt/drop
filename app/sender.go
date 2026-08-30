@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"ldrop/config"
 	"ldrop/dto"
 	"ldrop/handler"
 	"ldrop/server"
@@ -17,6 +18,7 @@ type Sender struct {
 	fileHandler *handler.FileHandler
 	peer        *utils.Peer
 	fileService *service.FileService
+	cfg         *config.Config
 }
 
 func NewSender(
@@ -24,19 +26,21 @@ func NewSender(
 	fileHandler *handler.FileHandler,
 	peer *utils.Peer,
 	fileService *service.FileService,
+	cfg *config.Config,
 ) *Sender {
 	return &Sender{
 		peerHandler: peerHandler,
 		fileHandler: fileHandler,
 		peer:        peer,
 		fileService: fileService,
+		cfg:         cfg,
 	}
 }
 
 func (s *Sender) Send(ctx context.Context, file *dto.ShareFileDto) error {
 	deadlineCtx, deadlineCancel := context.WithTimeout(ctx, utils.SenderTimeout)
 
-	listener, err := server.NewListener()
+	listener, err := server.NewListener(s.cfg.Port)
 	if err != nil {
 		deadlineCancel()
 		return fmt.Errorf("listen: %w", err)
@@ -49,7 +53,7 @@ func (s *Sender) Send(ctx context.Context, file *dto.ShareFileDto) error {
 		return fmt.Errorf("marshal payload: %w", err)
 	}
 
-	mDNSServer, err := server.NewMDNS(listener, []string{string(mDNSPayload)})
+	mDNSServer, err := server.NewMDNS(listener, s.cfg.DeviceName, []string{string(mDNSPayload)})
 	if err != nil {
 		_ = listener.Shutdown()
 		deadlineCancel()

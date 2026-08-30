@@ -4,7 +4,6 @@ import (
 	"io"
 	"ldrop/utils"
 	"log"
-	"os"
 	"strconv"
 	"time"
 
@@ -15,9 +14,12 @@ type MDNS struct {
 	server *mdns.Server
 }
 
-func NewMDNS(listener *Listener, payload []string) (*MDNS, error) {
-	hostname, _ := os.Hostname()
-	instance := hostname + "-" + strconv.FormatInt(time.Now().UnixNano(), 10)
+// NewMDNS registers a service instance. deviceName becomes the
+// human-visible part of the mDNS instance name; a unix-nano suffix
+// makes it unique per Send.
+func NewMDNS(listener *Listener, deviceName string, payload []string) (*MDNS, error) {
+	instance := deviceName + "-" + strconv.FormatInt(time.Now().UnixNano(), 10)
+
 	zone, err := mdns.NewMDNSService(
 		instance,
 		utils.Service,
@@ -27,21 +29,19 @@ func NewMDNS(listener *Listener, payload []string) (*MDNS, error) {
 		nil,
 		payload,
 	)
-
 	if err != nil {
 		return nil, err
 	}
 
-	server, err := mdns.NewServer(&mdns.Config{
+	srv, err := mdns.NewServer(&mdns.Config{
 		Zone:   zone,
 		Logger: log.New(io.Discard, "", 0),
 	})
-
 	if err != nil {
 		return nil, err
 	}
 
-	return &MDNS{server: server}, nil
+	return &MDNS{server: srv}, nil
 }
 
 func (m *MDNS) Shutdown() error {

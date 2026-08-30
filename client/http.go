@@ -24,8 +24,10 @@ type HTTP struct {
 	hostname string
 }
 
-func NewHTTP() *HTTP {
-	hostname, _ := os.Hostname()
+func NewHTTP(deviceName string) *HTTP {
+	if deviceName == "" {
+		deviceName, _ = os.Hostname()
+	}
 
 	transport := &http.Transport{
 		ResponseHeaderTimeout: utils.HTTPHeaderTimeout,
@@ -33,7 +35,7 @@ func NewHTTP() *HTTP {
 
 	return &HTTP{
 		client:   &http.Client{Transport: transport},
-		hostname: hostname,
+		hostname: deviceName,
 	}
 }
 
