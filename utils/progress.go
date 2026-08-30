@@ -9,8 +9,6 @@ import (
 
 const progressInterval = 2 * time.Second
 
-// SilentMode отключает периодический fmt.Println из Progress.Start.
-// Ставится TUI, чтобы отображать состояние через Snapshot() вместо stdout.
 var SilentMode = false
 
 type Progress struct {
@@ -38,8 +36,7 @@ func (p *Progress) Add(n int64) {
 func (p *Progress) Start() {
 	p.start = time.Now()
 	if SilentMode {
-		// TUI сам опрашивает Snapshot() — только не забываем "закрыть" doneCh,
-		// чтобы Stop не блокировался.
+
 		close(p.doneCh)
 		return
 	}
@@ -71,12 +68,11 @@ func (p *Progress) Stop() {
 	}
 }
 
-// Snapshot возвращает текущее состояние — для внешнего опроса (TUI).
 type Snapshot struct {
 	Done    int64
 	Total   int64
 	Elapsed time.Duration
-	Speed   float64 // байт/с, скользящее с начала передачи
+	Speed   float64
 }
 
 func (p *Progress) Snapshot() Snapshot {
@@ -150,8 +146,7 @@ func (p *Progress) print(final bool) {
 	fmt.Println(line)
 }
 
-// HumanBytes/HumanDuration — публичные для TUI.
-func HumanBytes(b int64) string     { return humanBytes(b) }
+func HumanBytes(b int64) string            { return humanBytes(b) }
 func HumanDuration(d time.Duration) string { return humanDuration(d) }
 
 func humanBytes(b int64) string {

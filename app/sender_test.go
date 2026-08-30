@@ -12,10 +12,6 @@ import (
 	"time"
 )
 
-// Регрессия на "shared Peer": вторая Sender.Send завершала shutdown
-// мгновенно, потому что peer.Started был уже закрыт от первой.
-// Сейчас Peer создаётся на каждую Send — обе раздачи должны
-// оставаться в List() без внешней отмены.
 func TestSender_ConcurrentSendsStayActive(t *testing.T) {
 	dir := t.TempDir()
 	f1 := filepath.Join(dir, "a.bin")
@@ -49,7 +45,7 @@ func TestSender_ConcurrentSendsStayActive(t *testing.T) {
 	if err != nil {
 		t.Fatalf("send1: %v", err)
 	}
-	// Даём shutdown-циклу шанс сработать (в бажной версии — сработал бы сразу).
+
 	time.Sleep(300 * time.Millisecond)
 	if got := len(sender.List()); got < 1 {
 		t.Fatalf("send1 [%s] пропал: active=%d", id1, got)
@@ -64,7 +60,6 @@ func TestSender_ConcurrentSendsStayActive(t *testing.T) {
 		t.Fatalf("send2 [%s] пропал: active=%d (регрессия shared Peer)", id2, got)
 	}
 
-	// Cleanup — обе раздачи должны корректно отменяться.
 	if _, ok := sender.Cancel(id1); !ok {
 		t.Errorf("cancel send1 не сработал")
 	}
@@ -85,7 +80,7 @@ func TestSender_HasSession(t *testing.T) {
 	if s.HasSession("nonexistent") {
 		t.Error("HasSession should not match unrelated id")
 	}
-	// short id — не full session id, должен вернуть false
+
 	if s.HasSession("aaaaaaaa") {
 		t.Error("HasSession must match on full sessionID, not shortID")
 	}

@@ -17,10 +17,6 @@ import (
 	"time"
 )
 
-// LoadOrCreateTLS: если certPath+keyPath существуют — грузит их;
-// иначе генерирует ECDSA P-256 cert на 10 лет и сохраняет.
-// Это делает identity устройства стабильной между запусками,
-// что необходимо для fingerprint-based TOFU.
 func LoadOrCreateTLS(certPath, keyPath string) (*tls.Config, error) {
 	if cert, err := tls.LoadX509KeyPair(certPath, keyPath); err == nil {
 		return &tls.Config{
@@ -77,7 +73,6 @@ func LoadOrCreateTLS(certPath, keyPath string) (*tls.Config, error) {
 	}, nil
 }
 
-// Fingerprint возвращает hex sha256(DER-байты сертификата).
 func Fingerprint(der []byte) string {
 	sum := sha256.Sum256(der)
 	return hex.EncodeToString(sum[:])

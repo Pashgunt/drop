@@ -14,7 +14,7 @@ func TestHistory_AppendAndBound(t *testing.T) {
 	if len(list) != 3 {
 		t.Fatalf("size = %d, want 3", len(list))
 	}
-	// Newest first.
+
 	if list[0].ID != "e" || list[1].ID != "d" || list[2].ID != "c" {
 		t.Errorf("order wrong: %+v", list)
 	}

@@ -53,7 +53,6 @@ func TestLoadOrCreateTLS_GenerateThenReuse(t *testing.T) {
 	certPath := filepath.Join(dir, "cert.pem")
 	keyPath := filepath.Join(dir, "key.pem")
 
-	// Первый вызов — генерирует.
 	cfg1, err := LoadOrCreateTLS(certPath, keyPath)
 	if err != nil {
 		t.Fatalf("first: %v", err)
@@ -65,7 +64,6 @@ func TestLoadOrCreateTLS_GenerateThenReuse(t *testing.T) {
 		t.Errorf("key not persisted: %v", err)
 	}
 
-	// Второй вызов — грузит те же байты.
 	cfg2, err := LoadOrCreateTLS(certPath, keyPath)
 	if err != nil {
 		t.Fatalf("second: %v", err)
@@ -77,7 +75,6 @@ func TestLoadOrCreateTLS_GenerateThenReuse(t *testing.T) {
 		t.Errorf("fingerprint mismatch: %s != %s", fp1, fp2)
 	}
 
-	// NotAfter должен быть далёк (10 лет).
 	parsed, _ := x509.ParseCertificate(cfg1.Certificates[0].Certificate[0])
 	if parsed.NotAfter.Before(time.Now().Add(9 * 365 * 24 * time.Hour)) {
 		t.Errorf("cert too short-lived: %v", parsed.NotAfter)

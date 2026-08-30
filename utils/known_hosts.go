@@ -7,8 +7,6 @@ import (
 	"sync"
 )
 
-// KnownHosts — TOFU-таблица: device_name → hex sha256 сертификата.
-// Формат — простой JSON, лежит в config-каталоге.
 type KnownHosts struct {
 	path  string
 	mu    sync.Mutex
@@ -30,11 +28,6 @@ func (k *KnownHosts) Get(deviceName string) string {
 	return k.hosts[deviceName]
 }
 
-// Trust возвращает статус сравнения:
-//
-//	"" — записи нет (первое подключение)
-//	"known" — совпадает
-//	"changed" — записан другой fingerprint
 func (k *KnownHosts) Trust(deviceName, fingerprint string) string {
 	if fingerprint == "" {
 		return ""

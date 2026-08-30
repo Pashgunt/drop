@@ -6,7 +6,6 @@ import (
 	"time"
 )
 
-// Peer — устройство, чей mDNS-анонс мы недавно видели.
 type Peer struct {
 	DeviceName string
 	Host       string
@@ -16,9 +15,9 @@ type Peer struct {
 
 type PeerTracker struct {
 	mu    sync.Mutex
-	peers map[string]Peer // key: DeviceName
+	peers map[string]Peer
 	ttl   time.Duration
-	me    string // hint: our own device name (marked as "me" in TUI)
+	me    string
 }
 
 func NewPeerTracker(ttl time.Duration, me string) *PeerTracker {
@@ -34,7 +33,6 @@ func (t *PeerTracker) See(deviceName, host string, port int) {
 	t.peers[deviceName] = Peer{DeviceName: deviceName, Host: host, Port: port, LastSeen: time.Now()}
 }
 
-// List возвращает peers, отсортированные по имени; истекшие TTL — отбрасываются.
 func (t *PeerTracker) List() []Peer {
 	t.mu.Lock()
 	defer t.mu.Unlock()
@@ -51,5 +49,4 @@ func (t *PeerTracker) List() []Peer {
 	return out
 }
 
-// Me возвращает имя нашего устройства (для TUI-пометки).
 func (t *PeerTracker) Me() string { return t.me }

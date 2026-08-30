@@ -102,8 +102,7 @@ func main() {
 }
 
 func runTUI(ctx context.Context, cancel context.CancelFunc, di *app.DI, cfg *config.Config, chSignal chan os.Signal) {
-	// Заглушаем периодический fmt.Println из Progress — TUI сам отображает
-	// состояние через Snapshot(); одиночные события ловим через stdout-pipe.
+
 	utils.SilentMode = true
 
 	origStdout := os.Stdout
@@ -114,10 +113,8 @@ func runTUI(ctx context.Context, cancel context.CancelFunc, di *app.DI, cfg *con
 	}
 	os.Stdout = pw
 
-	// Автостарт приёмника — в TUI-режиме это ожидаемое поведение.
 	go di.Receiver.Listen()
 
-	// Читаем перехваченный stdout построчно и льём в лог TUI.
 	go func() {
 		sc := bufio.NewScanner(pr)
 		sc.Buffer(make([]byte, 64*1024), 1024*1024)
@@ -136,7 +133,6 @@ func runTUI(ctx context.Context, cancel context.CancelFunc, di *app.DI, cfg *con
 		tea.WithAltScreen(),
 	)
 
-	// SIGINT/SIGTERM извне тоже гасят программу.
 	go func() {
 		select {
 		case <-chSignal:
@@ -155,7 +151,7 @@ func runTUI(ctx context.Context, cancel context.CancelFunc, di *app.DI, cfg *con
 
 	os.Stdout = origStdout
 	_ = pw.Close()
-	_, _ = io.Copy(io.Discard, pr) // осушить пайп
+	_, _ = io.Copy(io.Discard, pr)
 	cancel()
 }
 
@@ -444,8 +440,6 @@ func decideOne(o *app.Offer, accept bool) {
 	fmt.Printf("[%s] %s\n", o.ID, action)
 }
 
-// parsePaths splits a command-line-style string into tokens, honoring
-// double quotes and backslash escapes so paths with spaces work.
 func parsePaths(s string) ([]string, error) {
 	var out []string
 	var cur strings.Builder

@@ -1,9 +1,3 @@
-// Package tui — Bubble Tea UI on top of app.DI.
-//
-// Five panes: Peers, Pending, Receiving, Sending, History. A scrollable
-// Log below and a status/input bar at the bottom. A file picker opens on
-// `s`; free-form commands via `:`. Quit confirmation on `q` if there are
-// active transfers.
 package tui
 
 import (
@@ -37,7 +31,6 @@ var paneNames = [...]string{"Peers", "Pending", "Receiving", "Sending", "History
 type tickMsg time.Time
 type logMsg string
 
-// LogChan receives log lines pushed by main/slog handler.
 var LogChan = make(chan string, 256)
 
 type Model struct {
@@ -55,17 +48,17 @@ type Model struct {
 	sends   []*app.ActiveSend
 	history []app.HistoryEntry
 
-	logs         []string
-	logScroll    int // 0 = tail; positive = scrolled up N lines
+	logs      []string
+	logScroll int
 
 	input     textinput.Model
-	inputMode string // "" | "send" | "cmd"
+	inputMode string
 	picker    filepicker.Model
 	pickerOn  bool
 
-	message      string
-	confirmQuit  bool
-	quitting     bool
+	message     string
+	confirmQuit bool
+	quitting    bool
 }
 
 func New(di *app.DI, cfg *config.Config, ctx context.Context) Model {
@@ -77,20 +70,20 @@ func New(di *app.DI, cfg *config.Config, ctx context.Context) Model {
 	fp.CurrentDirectory, _ = homeOrCwd()
 	fp.ShowHidden = true
 	fp.FileAllowed = true
-	fp.DirAllowed = false // Enter в каталоге = зайти; для папки используй S
+	fp.DirAllowed = false
 	fp.AllowedTypes = nil
 	fp.SetHeight(15)
 
 	return Model{
-		di:      di,
-		cfg:     cfg,
-		ctx:     ctx,
-		input:   ti,
-		picker:  fp,
-		focus:   paneOffers,
-		width:   80,
-		height:  24,
-		logs:    make([]string, 0, 256),
+		di:     di,
+		cfg:    cfg,
+		ctx:    ctx,
+		input:  ti,
+		picker: fp,
+		focus:  paneOffers,
+		width:  80,
+		height: 24,
+		logs:   make([]string, 0, 256),
 	}
 }
 
@@ -143,8 +136,7 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			return m.updateNormal(msg)
 		}
 	}
-	// Не-Key/Tick/Log сообщения (readDirMsg от filepicker и т.п.)
-	// нужно прокинуть в picker, иначе он не получит список файлов.
+
 	var cmd tea.Cmd
 	m.picker, cmd = m.picker.Update(msg)
 	return m, cmd
@@ -239,12 +231,12 @@ func (m Model) updatePicker(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		m.pickerOn = false
 		return m, nil
 	case ".":
-		// Отправить текущую директорию (папку) как есть.
+
 		m.pickerOn = false
 		m.doSend(fmt.Sprintf("%q", m.picker.CurrentDirectory))
 		return m, nil
 	case "g":
-		// Прыжок в произвольный путь: открываем textinput поверх picker.
+
 		m.inputMode = "goto"
 		m.input.Prompt = "goto: "
 		m.input.SetValue(m.picker.CurrentDirectory)
@@ -300,7 +292,7 @@ func (m Model) updateInput(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		case "cmd":
 			m.doCommand(val)
 		case "goto":
-			// Expand ~, jump picker into val (must be a directory).
+
 			p := expandHome(val)
 			if info, err := osStat(p); err == nil && info.IsDir() {
 				m.picker.CurrentDirectory = p
@@ -448,8 +440,6 @@ func (m *Model) forgetFocused() {
 	}
 }
 
-// ---------- Rendering ----------
-
 var (
 	titleStyle = lipgloss.NewStyle().Bold(true).Foreground(lipgloss.Color("14"))
 	dimStyle   = lipgloss.NewStyle().Foreground(lipgloss.Color("240"))
@@ -477,8 +467,8 @@ func (m Model) View() string {
 			body = m.input.View() + "\n" + body
 		}
 		return borderSty.Width(m.width - 2).Render(
-			titleStyle.Render("Pick a file to send  ")+dimStyle.Render(m.picker.CurrentDirectory)+"\n"+
-				dimStyle.Render(hints)+"\n"+
+			titleStyle.Render("Pick a file to send  ") + dimStyle.Render(m.picker.CurrentDirectory) + "\n" +
+				dimStyle.Render(hints) + "\n" +
 				body)
 	}
 
@@ -659,7 +649,7 @@ func (m Model) renderHistory(h int) string {
 }
 
 func (m Model) renderLog(h int) string {
-	inner := h - 2 // borders
+	inner := h - 2
 	if inner < 1 {
 		inner = 1
 	}
@@ -704,7 +694,6 @@ func (m Model) renderStatus() string {
 	return dimStyle.Render(keys + own)
 }
 
-// formatProgress renders a text bar + speed + ETA.
 func formatProgress(p *utils.Progress, width int) string {
 	if p == nil {
 		return dimStyle.Render("waiting…")

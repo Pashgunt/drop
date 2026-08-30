@@ -28,7 +28,7 @@ import (
 type HTTP struct {
 	client       *http.Client
 	hostname     string
-	fingerprints sync.Map // "ip:port" → hex sha256
+	fingerprints sync.Map
 	qt           *quic.Transport
 }
 
@@ -54,8 +54,6 @@ func NewHTTP(deviceName string) *HTTP {
 		QUICConfig:      qcfg,
 	}
 
-	// Custom Dial даёт нам per-connection TLS с VerifyPeerCertificate,
-	// в котором мы знаем remote addr и можем сохранить fingerprint.
 	if udpConn, err := net.ListenUDP("udp", &net.UDPAddr{IP: net.IPv4zero, Port: 0}); err == nil {
 		h.qt = &quic.Transport{Conn: udpConn}
 		transport.Dial = func(ctx context.Context, addr string, tlsCfg *tls.Config, cfg *quic.Config) (*quic.Conn, error) {
@@ -79,8 +77,6 @@ func NewHTTP(deviceName string) *HTTP {
 	return h
 }
 
-// Fingerprint возвращает hex sha256 сертификата удалённого сервера,
-// перехваченный на TLS-handshake. Пустая строка — рукопожатия ещё не было.
 func (h *HTTP) Fingerprint(entry *mdns.ServiceEntry) string {
 	addr := net.JoinHostPort(entry.AddrV4.String(), strconv.Itoa(entry.Port))
 	if v, ok := h.fingerprints.Load(addr); ok {
@@ -191,8 +187,6 @@ func (h *HTTP) Manifest(ctx context.Context, entry *mdns.ServiceEntry, sessionID
 	return session, nil
 }
 
-// Download streams the file body. Если startAt > 0 — отправляет
-// Range: bytes=<startAt>- для возобновления. Caller must close.
 func (h *HTTP) Download(ctx context.Context, entry *mdns.ServiceEntry, sessionID, itemID string, startAt int64) (io.ReadCloser, error) {
 	preparedUrl, err := h.buildURL(entry, "/download", map[string]string{
 		"session_id": sessionID,

@@ -7,8 +7,6 @@ import (
 	"strings"
 )
 
-// LogHandler — slog.Handler, отправляющий записи в TUI-канал.
-// В stdout ничего не пишет — TUI сам рисует лог.
 type LogHandler struct {
 	ch    chan<- string
 	level slog.Level

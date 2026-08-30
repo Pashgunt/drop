@@ -84,8 +84,6 @@ func (r *Receiver) Listen() {
 				continue
 			}
 
-			// Track ALL ldrop entries as peers (including our own), so users
-			// can see who's around even before anyone shares.
 			if r.peers != nil {
 				name := senderName(entry)
 				r.peers.See(name, entry.Host, entry.Port)
@@ -158,7 +156,6 @@ func (r *Receiver) handleTransfer(entry *mdns.ServiceEntry) {
 	offer := r.offers.Add(session, entry, from, fp, trust)
 	logOffer(offer)
 
-	// Optional OS notification for a new offer.
 	if r.cfg != nil && r.cfg.Notify {
 		utils.Notify(
 			fmt.Sprintf("ldrop: offer from %s", from),
@@ -166,7 +163,6 @@ func (r *Receiver) handleTransfer(entry *mdns.ServiceEntry) {
 		)
 	}
 
-	// Auto-decision based on config.
 	switch {
 	case r.cfg != nil && r.cfg.StrictTOFU && trust == "changed":
 		if offer.Decide(false) {
@@ -194,7 +190,6 @@ func (r *Receiver) handleTransfer(entry *mdns.ServiceEntry) {
 		return
 	}
 
-	// TOFU: persist fingerprint on new or changed.
 	if r.known != nil && fp != "" && (trust == "" || trust == "changed") {
 		if err := r.known.Set(from, fp); err != nil {
 			slog.Warn("save known host", "err", err)

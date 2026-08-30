@@ -19,13 +19,12 @@ type HistoryEntry struct {
 	Name      string
 	Items     int
 	Bytes     int64
-	Status    string // "ok" | "cancelled" | "failed" | "rejected"
-	Path      string // download destination (in) or source dir (out)
+	Status    string
+	Path      string
 	StartedAt time.Time
 	EndedAt   time.Time
 }
 
-// History — bounded ring по операциям приёма/раздачи.
 type History struct {
 	mu      sync.Mutex
 	entries []HistoryEntry
@@ -48,7 +47,6 @@ func (h *History) Append(e HistoryEntry) {
 	}
 }
 
-// List возвращает entries в обратном хронологическом порядке (свежие сверху).
 func (h *History) List() []HistoryEntry {
 	h.mu.Lock()
 	defer h.mu.Unlock()

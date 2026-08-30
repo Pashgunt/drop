@@ -40,7 +40,7 @@ type ShareItem struct {
 	Name   string   `json:"name"`
 	Type   ItemType `json:"type"`
 	Size   int64    `json:"size"`
-	Sha256 string   `json:"sha256,omitempty"` // hex, только для файлов
+	Sha256 string   `json:"sha256,omitempty"`
 	Path   string   `json:"-"`
 }
 
@@ -59,11 +59,7 @@ func (s *ShareSession) Summary() SessionSummary {
 }
 
 func NewSessionSummaryFromEntry(entryInfo string) (*SessionSummary, error) {
-	// TXT-payload от разных mDNS-респондеров приходит в разном виде:
-	// (1) как есть — валидный JSON;
-	// (2) целиком в кавычках — snимаем strconv.Unquote;
-	// (3) внутренние \" / \\ (macOS mdnsd так делает при пересылке) —
-	//     оборачиваем и всё равно unquote.
+
 	for _, candidate := range unquoteCandidates(entryInfo) {
 		sum := &SessionSummary{}
 		if err := json.Unmarshal([]byte(candidate), sum); err == nil {

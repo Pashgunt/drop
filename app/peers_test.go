@@ -9,13 +9,13 @@ func TestPeerTracker_SeeAndList(t *testing.T) {
 	pt := NewPeerTracker(time.Second, "me")
 	pt.See("alice", "alice.local.", 51100)
 	pt.See("bob", "bob.local.", 51101)
-	pt.See("alice", "alice.local.", 51100) // update
+	pt.See("alice", "alice.local.", 51100)
 
 	list := pt.List()
 	if len(list) != 2 {
 		t.Fatalf("want 2 peers, got %d", len(list))
 	}
-	// Sorted by name.
+
 	if list[0].DeviceName != "alice" || list[1].DeviceName != "bob" {
 		t.Errorf("order: %+v", list)
 	}

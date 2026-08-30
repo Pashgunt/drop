@@ -66,7 +66,7 @@ func TestResumeOffset_PartComplete(t *testing.T) {
 	os.WriteFile(meta, b, 0o644)
 
 	item := &dto.ShareItem{Sha256: "abc", Size: 9}
-	// .part уже равен целевому размеру — начинаем сначала (либо и вовсе не резюмировать).
+
 	if got := resumeOffset(part, meta, item); got != 0 {
 		t.Errorf("expected 0 when part == item.Size, got %d", got)
 	}

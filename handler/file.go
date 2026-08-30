@@ -25,8 +25,6 @@ func NewFileHandler(fileService *service.FileService) *FileHandler {
 	return &FileHandler{fileService: fileService}
 }
 
-// SetProgressLookup подключает hook — по session_id возвращает Progress
-// раздачи, куда FileHandler инкрементирует байты по мере отдачи.
 func (h *FileHandler) SetProgressLookup(fn func(sessionID string) *utils.Progress) {
 	h.progressLookup = fn
 }

@@ -5,8 +5,6 @@ import (
 	"runtime"
 )
 
-// Notify пытается послать системную нотификацию. Silent no-op если
-// нужный CLI-утилиты нет (terminal-notifier на mac, notify-send на linux).
 func Notify(title, body string) {
 	var cmd *exec.Cmd
 	switch runtime.GOOS {

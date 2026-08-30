@@ -77,10 +77,6 @@ func (s *Sender) Send(ctx context.Context, session *dto.ShareSession) (string, e
 		return "", fmt.Errorf("mdns: %w", err)
 	}
 
-	// Peer и PeerHandler создаются на каждую раздачу — иначе Started()
-	// закрывался бы один раз навсегда, а WaitGroup оставался в 0
-	// после первой Done, и повторный Send завершал бы shutdown до
-	// того как приёмник успеет Ack.
 	peer := utils.NewPeer()
 	peerHandler := handler.NewPeerHandler(peer)
 
@@ -199,8 +195,6 @@ func (s *Sender) register(session *dto.ShareSession, cancel func()) string {
 		id = fmt.Sprintf("%s-%d", base, n)
 	}
 
-	// total = сумма размеров файлов; если хоть один item — папка,
-	// total неизвестен (архив может весить больше/меньше суммы файлов).
 	total := int64(0)
 	hasDir := false
 	for _, it := range session.Items {
@@ -230,8 +224,6 @@ func (s *Sender) unregister(id string) {
 	}
 }
 
-// GetSessionProgress: по full SessionID возвращает Progress активной
-// раздачи (или nil). Используется FileHandler для сквозного счётчика.
 func (s *Sender) GetSessionProgress(sessionID string) *utils.Progress {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -254,8 +246,6 @@ func (s *Sender) List() []*ActiveSend {
 	return out
 }
 
-// HasSession возвращает true если full-sessionID принадлежит нашей
-// активной раздаче — используется приёмником для игнора mDNS-loopback.
 func (s *Sender) HasSession(sessionID string) bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()

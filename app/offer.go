@@ -17,7 +17,7 @@ type ActiveTransfer struct {
 	Session      *dto.ShareSession
 	Progress     *utils.Progress
 	CurrentItem  string
-	CurrentIndex int // 1-based
+	CurrentIndex int
 	cancel       context.CancelFunc
 }
 
@@ -26,8 +26,8 @@ type Offer struct {
 	Session     *dto.ShareSession
 	Entry       *mdns.ServiceEntry
 	From        string
-	Fingerprint string // hex sha256 удалённого cert
-	TrustStatus string // "" (new) | "known" | "changed"
+	Fingerprint string
+	TrustStatus string
 	decided     atomic.Bool
 	decision    chan bool
 }
@@ -71,7 +71,6 @@ func (m *OfferManager) StartActive(id string, session *dto.ShareSession, cancel 
 	m.active[id] = &ActiveTransfer{ID: id, Session: session, cancel: cancel}
 }
 
-// SetProgress привязывает прогресс к активной передаче — TUI опрашивает его.
 func (m *OfferManager) SetProgress(id string, p *utils.Progress) {
 	m.activeMu.Lock()
 	defer m.activeMu.Unlock()

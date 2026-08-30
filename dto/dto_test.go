@@ -19,7 +19,7 @@ func TestNewShareSession_File(t *testing.T) {
 	if err != nil {
 		t.Fatalf("NewShareSession: %v", err)
 	}
-	// sha256("world")
+
 	if s.Items[0].Sha256 != "486ea46224d1bb4fb680f34f7c9ad96a8f24ec88be73ea8e5a6c65260e9cb8a7" {
 		t.Errorf("sha256 = %s", s.Items[0].Sha256)
 	}
@@ -143,8 +143,6 @@ func TestNewSessionSummaryFromEntry_NoID(t *testing.T) {
 	}
 }
 
-// macOS mdnsd иногда возвращает TXT с внутренними \" (escape'd JSON без
-// внешних кавычек). Прежняя реализация на этом ломалась.
 func TestNewSessionSummaryFromEntry_InnerEscapes(t *testing.T) {
 	raw := `{\"session_id\":\"abc\",\"name\":\"n\",\"count\":1}`
 	got, err := NewSessionSummaryFromEntry(raw)
