@@ -5,13 +5,13 @@ import (
 	"errors"
 	"fmt"
 	"ldrop/handler"
-	"ldrop/utils"
 	"net/http"
-	"time"
+
+	"github.com/quic-go/quic-go/http3"
 )
 
 type HTTP struct {
-	server      *http.Server
+	server      *http3.Server
 	peerHandler *handler.PeerHandler
 	fileHandler *handler.FileHandler
 }
@@ -28,11 +28,8 @@ func NewHTTP(
 	mux := http.NewServeMux()
 	server.registerRoutes(mux)
 
-	server.server = &http.Server{
-		Handler:      mux,
-		ReadTimeout:  10 * time.Second,
-		WriteTimeout: utils.SenderTimeout,
-		IdleTimeout:  60 * time.Second,
+	server.server = &http3.Server{
+		Handler: mux,
 	}
 
 	return server
@@ -47,10 +44,10 @@ func (s *HTTP) registerRoutes(mux *http.ServeMux) {
 }
 
 func (s *HTTP) Start(listener *Listener) error {
-	if err := s.server.Serve(listener.Listener()); err != nil && !errors.Is(err, http.ErrServerClosed) {
+	s.server.TLSConfig = listener.TLSConfig()
+	if err := s.server.Serve(listener.PacketConn()); err != nil && !errors.Is(err, http.ErrServerClosed) {
 		return fmt.Errorf("server error: %w", err)
 	}
-
 	return nil
 }
 

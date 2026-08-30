@@ -3,6 +3,7 @@ package client
 import (
 	"bytes"
 	"context"
+	"crypto/tls"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -16,6 +17,7 @@ import (
 	"time"
 
 	"github.com/hashicorp/mdns"
+	"github.com/quic-go/quic-go/http3"
 	"golang.org/x/sync/errgroup"
 )
 
@@ -29,8 +31,11 @@ func NewHTTP(deviceName string) *HTTP {
 		deviceName, _ = os.Hostname()
 	}
 
-	transport := &http.Transport{
-		ResponseHeaderTimeout: utils.HTTPHeaderTimeout,
+	transport := &http3.Transport{
+		TLSClientConfig: &tls.Config{
+			InsecureSkipVerify: true,
+			NextProtos:         []string{"h3"},
+		},
 	}
 
 	return &HTTP{
@@ -45,7 +50,7 @@ func (h *HTTP) buildURL(entry *mdns.ServiceEntry, path string, query map[string]
 	}
 
 	u := &url.URL{
-		Scheme: "http",
+		Scheme: "https",
 		Host:   net.JoinHostPort(entry.AddrV4.String(), strconv.Itoa(entry.Port)),
 		Path:   path,
 	}
