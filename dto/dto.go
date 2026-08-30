@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"strconv"
+	"strings"
 )
 
 type ItemType string
@@ -55,21 +56,36 @@ func (s *ShareSession) Summary() SessionSummary {
 }
 
 func NewSessionSummaryFromEntry(entryInfo string) (*SessionSummary, error) {
-	clean := entryInfo
-	if len(clean) > 0 && clean[0] == '"' {
-		if u, err := strconv.Unquote(clean); err == nil {
-			clean = u
+	// TXT-payload от разных mDNS-респондеров приходит в разном виде:
+	// (1) как есть — валидный JSON;
+	// (2) целиком в кавычках — snимаем strconv.Unquote;
+	// (3) внутренние \" / \\ (macOS mdnsd так делает при пересылке) —
+	//     оборачиваем и всё равно unquote.
+	for _, candidate := range unquoteCandidates(entryInfo) {
+		sum := &SessionSummary{}
+		if err := json.Unmarshal([]byte(candidate), sum); err == nil {
+			if sum.SessionID == "" {
+				return nil, fmt.Errorf("mDNS payload has no session_id")
+			}
+			return sum, nil
 		}
 	}
+	return nil, fmt.Errorf("parse mDNS payload: unrecognized format: %q", entryInfo)
+}
 
-	sum := &SessionSummary{}
-	if err := json.Unmarshal([]byte(clean), sum); err != nil {
-		return nil, fmt.Errorf("parse mDNS payload: %w", err)
+func unquoteCandidates(s string) []string {
+	out := []string{s}
+	if len(s) >= 2 && s[0] == '"' && s[len(s)-1] == '"' {
+		if u, err := strconv.Unquote(s); err == nil {
+			out = append(out, u)
+		}
 	}
-	if sum.SessionID == "" {
-		return nil, fmt.Errorf("mDNS payload has no session_id")
+	if strings.Contains(s, `\`) {
+		if u, err := strconv.Unquote(`"` + s + `"`); err == nil {
+			out = append(out, u)
+		}
 	}
-	return sum, nil
+	return out
 }
 
 func NewShareSession(paths []string) (*ShareSession, error) {

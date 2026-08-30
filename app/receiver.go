@@ -44,6 +44,12 @@ func (r *Receiver) Listen() {
 
 	go func() {
 		for entry := range rawCh {
+			// hashicorp/mdns иногда прокидывает entries чужих сервисов
+			// (например, _asquic._udp от iOS-устройств). Фильтруем.
+			if !strings.Contains(entry.Name, utils.Service) {
+				continue
+			}
+
 			key := entry.Name + entry.Host + strconv.Itoa(entry.Port)
 
 			if !r.dedup.Add(key) {

@@ -135,3 +135,22 @@ func TestNewSessionSummaryFromEntry_NoID(t *testing.T) {
 		t.Error("expected error without session_id")
 	}
 }
+
+// macOS mdnsd иногда возвращает TXT с внутренними \" (escape'd JSON без
+// внешних кавычек). Прежняя реализация на этом ломалась.
+func TestNewSessionSummaryFromEntry_InnerEscapes(t *testing.T) {
+	raw := `{\"session_id\":\"abc\",\"name\":\"n\",\"count\":1}`
+	got, err := NewSessionSummaryFromEntry(raw)
+	if err != nil {
+		t.Fatalf("parse: %v", err)
+	}
+	if got.SessionID != "abc" || got.Name != "n" || got.Count != 1 {
+		t.Errorf("got %+v", got)
+	}
+}
+
+func TestNewSessionSummaryFromEntry_Garbage(t *testing.T) {
+	if _, err := NewSessionSummaryFromEntry(`not json at all`); err == nil {
+		t.Error("expected error on garbage")
+	}
+}
