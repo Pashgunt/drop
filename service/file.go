@@ -48,27 +48,21 @@ func (fs *FileService) Share(file *dto.ShareFileDto) {
 	fs.mu.Lock()
 	defer fs.mu.Unlock()
 
-	fs.shared[file.FileName] = file
+	fs.shared[file.FileID] = file
 }
 
-func (fs *FileService) Get(fileName string) (*dto.ShareFileDto, bool) {
+func (fs *FileService) Get(fileID string) (*dto.ShareFileDto, bool) {
 	fs.mu.RLock()
 	defer fs.mu.RUnlock()
 
-	f, ok := fs.shared[fileName]
+	f, ok := fs.shared[fileID]
 
 	return f, ok
 }
 
-func (fs *FileService) Contains(fileName string) bool {
-	_, ok := fs.Get(fileName)
-
-	return ok
-}
-
-func (fs *FileService) Remove(fileName string) {
+func (fs *FileService) Remove(fileID string) {
 	fs.mu.Lock()
 	defer fs.mu.Unlock()
 
-	delete(fs.shared, fileName)
+	delete(fs.shared, fileID)
 }

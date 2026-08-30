@@ -16,6 +16,12 @@ func NewPeerHandler(peer *utils.Peer) *PeerHandler {
 }
 
 func (h *PeerHandler) HandleAck(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		w.Header().Set("Allow", "POST")
+		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+		return
+	}
+
 	req := &dto.PeerRequest{}
 	if err := json.NewDecoder(r.Body).Decode(req); err != nil {
 		http.Error(w, "Bad request: "+err.Error(), http.StatusBadRequest)
@@ -32,6 +38,12 @@ func (h *PeerHandler) HandleAck(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *PeerHandler) HandleDone(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		w.Header().Set("Allow", "POST")
+		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+		return
+	}
+
 	req := &dto.PeerRequest{}
 	if err := json.NewDecoder(r.Body).Decode(req); err != nil {
 		http.Error(w, "Bad request: "+err.Error(), http.StatusBadRequest)

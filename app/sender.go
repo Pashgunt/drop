@@ -71,7 +71,7 @@ func (s *Sender) Send(ctx context.Context, file *dto.ShareFileDto) error {
 		<-deadlineCtx.Done()
 		_ = mDNSServer.Shutdown()
 		s.peer.WaitAll()
-		s.fileService.Remove(file.FileName)
+		s.fileService.Remove(file.FileID)
 		shutdownCtx, shutdownCancel := context.WithTimeout(context.Background(), 5*time.Second)
 		defer shutdownCancel()
 		_ = httpServer.Close(shutdownCtx)

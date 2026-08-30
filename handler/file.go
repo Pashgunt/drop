@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"io"
 	"ldrop/service"
+	"mime"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -20,20 +21,27 @@ func NewFileHandler(fileService *service.FileService) *FileHandler {
 }
 
 func (h *FileHandler) HandleDownload(w http.ResponseWriter, r *http.Request) {
-	fileName := r.URL.Query().Get("file_name")
-	filePath := r.URL.Query().Get("file_path")
-
-	if fileName == "" || filePath == "" {
-		http.Error(w, "File parameter is required", http.StatusBadRequest)
+	if r.Method != http.MethodGet && r.Method != http.MethodHead {
+		w.Header().Set("Allow", "GET, HEAD")
+		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
 		return
 	}
 
-	if !h.fileService.Contains(fileName) {
-		http.Error(w, "File didnt send", http.StatusBadRequest)
+	fileID := r.URL.Query().Get("file_id")
+
+	if fileID == "" {
+		http.Error(w, "file_id is required", http.StatusBadRequest)
 		return
 	}
 
-	filePath = filepath.Join(filePath, fileName)
+	shareFile, ok := h.fileService.Get(fileID)
+	if !ok {
+		http.Error(w, "unknown file", http.StatusNotFound)
+		return
+	}
+
+	filePath := shareFile.GetFilePath()
+	fileName := filepath.Base(shareFile.FileName)
 
 	fileInfo, err := os.Stat(filePath)
 	if os.IsNotExist(err) {
@@ -53,6 +61,7 @@ func (h *FileHandler) HandleDownload(w http.ResponseWriter, r *http.Request) {
 	defer file.Close()
 
 	fileSize := fileInfo.Size()
+	disposition := mime.FormatMediaType("attachment", map[string]string{"filename": fileName})
 
 	// Проверяем наличие заголовка Range
 	rangeHeader := r.Header.Get("Range")
@@ -78,7 +87,7 @@ func (h *FileHandler) HandleDownload(w http.ResponseWriter, r *http.Request) {
 		// Устанавливаем заголовки для частичного контента
 		w.Header().Set("Content-Range", fmt.Sprintf("bytes %d-%d/%d", start, end, fileSize))
 		w.Header().Set("Content-Length", fmt.Sprintf("%d", end-start+1))
-		w.Header().Set("Content-Disposition", fmt.Sprintf("attachment; filename=\"%s\"", fileName))
+		w.Header().Set("Content-Disposition", disposition)
 		w.Header().Set("Content-Type", "application/octet-stream")
 		w.Header().Set("Accept-Ranges", "bytes")
 		w.WriteHeader(http.StatusPartialContent)
@@ -90,29 +99,14 @@ func (h *FileHandler) HandleDownload(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 
-		buf := make([]byte, 32*1024) // 32KB буфер
-		remaining := end - start + 1
-		for remaining > 0 {
-			readSize := int64(len(buf))
-			if readSize > remaining {
-				readSize = remaining
-			}
-			n, err := file.Read(buf[:readSize])
-			if err != nil && err != io.EOF {
-				http.Error(w, "Error reading file: "+err.Error(), http.StatusInternalServerError)
-				return
-			}
-			if n == 0 {
-				break
-			}
-			w.Write(buf[:n])
-			remaining -= int64(n)
+		if _, err := io.CopyN(w, file, end-start+1); err != nil && err != io.EOF {
+			return
 		}
 		return
 	}
 
 	// Обычная загрузка всего файла
-	w.Header().Set("Content-Disposition", fmt.Sprintf("attachment; filename=\"%s\"", fileName))
+	w.Header().Set("Content-Disposition", disposition)
 	w.Header().Set("Content-Type", "application/octet-stream")
 	w.Header().Set("Content-Length", fmt.Sprintf("%d", fileSize))
 	w.Header().Set("Accept-Ranges", "bytes")

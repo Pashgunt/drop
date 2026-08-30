@@ -1,6 +1,8 @@
 package dto
 
 import (
+	"crypto/rand"
+	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"os"
@@ -18,9 +20,10 @@ type PeerRequest struct {
 }
 
 type ShareFileDto struct {
-	FilePath string `json:"file_path"`
+	FileID   string `json:"file_id"`
 	FileName string `json:"file_name"`
 	FileSize int64  `json:"file_size"`
+	FilePath string `json:"-"`
 }
 
 func NewShareFileDtoFromEntry(entryInfo string) (*ShareFileDto, error) {
@@ -34,6 +37,10 @@ func NewShareFileDtoFromEntry(entryInfo string) (*ShareFileDto, error) {
 	shareFile := &ShareFileDto{}
 	if err := json.Unmarshal([]byte(cleanInfo), shareFile); err != nil {
 		return nil, fmt.Errorf("parse mDNS payload: %w", err)
+	}
+
+	if shareFile.FileID == "" {
+		return nil, fmt.Errorf("mDNS payload has no file_id")
 	}
 
 	return shareFile, nil
@@ -54,7 +61,13 @@ func NewShareFileDto(path string) (*ShareFileDto, error) {
 		return nil, fmt.Errorf("directories are not supported")
 	}
 
+	id, err := randomID()
+	if err != nil {
+		return nil, fmt.Errorf("gen file id: %w", err)
+	}
+
 	return &ShareFileDto{
+		FileID:   id,
 		FilePath: filepath.Dir(absPath),
 		FileName: filepath.Base(absPath),
 		FileSize: stat.Size(),
@@ -63,4 +76,12 @@ func NewShareFileDto(path string) (*ShareFileDto, error) {
 
 func (s *ShareFileDto) GetFilePath() string {
 	return filepath.Join(s.FilePath, s.FileName)
+}
+
+func randomID() (string, error) {
+	b := make([]byte, 16)
+	if _, err := rand.Read(b); err != nil {
+		return "", err
+	}
+	return hex.EncodeToString(b), nil
 }

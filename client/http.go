@@ -48,8 +48,7 @@ func (h *HTTP) buildURL(entry *mdns.ServiceEntry, path string, query any) (strin
 
 		switch t := query.(type) {
 		case *dto.ShareFileDto:
-			q.Set("file_path", t.FilePath)
-			q.Set("file_name", t.FileName)
+			q.Set("file_id", t.FileID)
 		}
 
 		u.RawQuery = q.Encode()
