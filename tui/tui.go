@@ -238,6 +238,11 @@ func (m Model) updatePicker(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 	case "esc":
 		m.pickerOn = false
 		return m, nil
+	case ".":
+		// Отправить текущую директорию (папку) как есть.
+		m.pickerOn = false
+		m.doSend(fmt.Sprintf("%q", m.picker.CurrentDirectory))
+		return m, nil
 	case "g":
 		// Прыжок в произвольный путь: открываем textinput поверх picker.
 		m.inputMode = "goto"
@@ -466,7 +471,7 @@ func (m Model) View() string {
 		return "terminal too narrow"
 	}
 	if m.pickerOn {
-		hints := "↑↓ move  →/Enter open/select  ←/Backspace up  g goto path  Esc cancel  (folders: use S)"
+		hints := "↑↓ move  →/Enter open dir or select file  ←/Backspace up  . send this folder  g goto path  Esc cancel"
 		body := m.picker.View()
 		if m.inputMode == "goto" {
 			body = m.input.View() + "\n" + body
