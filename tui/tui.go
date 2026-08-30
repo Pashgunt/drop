@@ -449,9 +449,10 @@ func (m Model) View() string {
 		return "terminal too narrow"
 	}
 	if m.pickerOn {
+		hints := "↑↓ move  →/Enter open/select  ←/Backspace up  Esc cancel  (folders: use S)"
 		return borderSty.Width(m.width - 2).Render(
-			titleStyle.Render("Pick a file to send")+"  "+
-				dimStyle.Render("Enter=select  Esc=cancel  (folders: use S for text path)")+"\n"+
+			titleStyle.Render("Pick a file to send  ")+dimStyle.Render(m.picker.CurrentDirectory)+"\n"+
+				dimStyle.Render(hints)+"\n"+
 				m.picker.View())
 	}
 
