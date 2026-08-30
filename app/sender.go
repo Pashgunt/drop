@@ -176,6 +176,19 @@ func (s *Sender) List() []*ActiveSend {
 	return out
 }
 
+// HasSession возвращает true если full-sessionID принадлежит нашей
+// активной раздаче — используется приёмником для игнора mDNS-loopback.
+func (s *Sender) HasSession(sessionID string) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for _, a := range s.active {
+		if a.Session.SessionID == sessionID {
+			return true
+		}
+	}
+	return false
+}
+
 func (s *Sender) Cancel(idOrPrefix string) (string, bool) {
 	s.mu.Lock()
 	if a, ok := s.active[idOrPrefix]; ok {

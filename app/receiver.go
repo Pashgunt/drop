@@ -23,10 +23,21 @@ type Receiver struct {
 	ctxCancelFunc context.CancelFunc
 	fileService   *service.FileService
 	offers        *OfferManager
+	isSelf        func(sessionID string) bool
 }
 
-func NewReceiver(ctx context.Context, client *client.HTTP, fileService *service.FileService, offers *OfferManager) *Receiver {
+func NewReceiver(
+	ctx context.Context,
+	client *client.HTTP,
+	fileService *service.FileService,
+	offers *OfferManager,
+	isSelf func(sessionID string) bool,
+) *Receiver {
 	ctxReceiver, cancelReceiver := context.WithCancel(ctx)
+
+	if isSelf == nil {
+		isSelf = func(string) bool { return false }
+	}
 
 	return &Receiver{
 		client:        client,
@@ -35,6 +46,7 @@ func NewReceiver(ctx context.Context, client *client.HTTP, fileService *service.
 		ctxCancelFunc: cancelReceiver,
 		fileService:   fileService,
 		offers:        offers,
+		isSelf:        isSelf,
 	}
 }
 
@@ -47,6 +59,16 @@ func (r *Receiver) Listen() {
 			// hashicorp/mdns иногда прокидывает entries чужих сервисов
 			// (например, _asquic._udp от iOS-устройств). Фильтруем.
 			if !strings.Contains(entry.Name, utils.Service) {
+				continue
+			}
+
+			// mDNS multicast возвращает нам и собственные анонсы —
+			// игнорируем свои session_id, чтобы не показывать offer себе же.
+			summary, err := dto.NewSessionSummaryFromEntry(entry.Info)
+			if err != nil {
+				continue
+			}
+			if r.isSelf(summary.SessionID) {
 				continue
 			}
 
