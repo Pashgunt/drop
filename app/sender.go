@@ -23,9 +23,7 @@ type ActiveSend struct {
 }
 
 type Sender struct {
-	peerHandler *handler.PeerHandler
 	fileHandler *handler.FileHandler
-	peer        *utils.Peer
 	fileService *service.FileService
 	cfg         *config.Config
 
@@ -34,16 +32,12 @@ type Sender struct {
 }
 
 func NewSender(
-	peerHandler *handler.PeerHandler,
 	fileHandler *handler.FileHandler,
-	peer *utils.Peer,
 	fileService *service.FileService,
 	cfg *config.Config,
 ) *Sender {
 	return &Sender{
-		peerHandler: peerHandler,
 		fileHandler: fileHandler,
-		peer:        peer,
 		fileService: fileService,
 		cfg:         cfg,
 		active:      make(map[string]*ActiveSend),
@@ -73,7 +67,14 @@ func (s *Sender) Send(ctx context.Context, session *dto.ShareSession) (string, e
 		return "", fmt.Errorf("mdns: %w", err)
 	}
 
-	httpServer := server.NewHTTP(s.peerHandler, s.fileHandler)
+	// Peer и PeerHandler создаются на каждую раздачу — иначе Started()
+	// закрывался бы один раз навсегда, а WaitGroup оставался в 0
+	// после первой Done, и повторный Send завершал бы shutdown до
+	// того как приёмник успеет Ack.
+	peer := utils.NewPeer()
+	peerHandler := handler.NewPeerHandler(peer)
+
+	httpServer := server.NewHTTP(peerHandler, s.fileHandler)
 
 	go func() {
 		if err := httpServer.Start(listener); err != nil {
@@ -101,13 +102,13 @@ func (s *Sender) Send(ctx context.Context, session *dto.ShareSession) (string, e
 	allDoneCh := make(chan struct{})
 	go func() {
 		select {
-		case <-s.peer.Started():
+		case <-peer.Started():
 		case <-sendCtx.Done():
 			return
 		}
 		waitCh := make(chan struct{})
 		go func() {
-			s.peer.WaitAll()
+			peer.WaitAll()
 			close(waitCh)
 		}()
 		select {
