@@ -19,6 +19,10 @@ func TestNewShareSession_File(t *testing.T) {
 	if err != nil {
 		t.Fatalf("NewShareSession: %v", err)
 	}
+	// sha256("world")
+	if s.Items[0].Sha256 != "486ea46224d1bb4fb680f34f7c9ad96a8f24ec88be73ea8e5a6c65260e9cb8a7" {
+		t.Errorf("sha256 = %s", s.Items[0].Sha256)
+	}
 	if s.SessionID == "" || len(s.SessionID) < 8 {
 		t.Fatalf("bad session id: %q", s.SessionID)
 	}
@@ -59,6 +63,9 @@ func TestNewShareSession_Dir(t *testing.T) {
 	}
 	if s.Items[0].Size != -1 {
 		t.Errorf("dir size = %d, want -1", s.Items[0].Size)
+	}
+	if s.Items[0].Sha256 != "" {
+		t.Errorf("dir must not have sha256, got %q", s.Items[0].Sha256)
 	}
 }
 

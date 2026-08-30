@@ -2,14 +2,19 @@ package app
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"fmt"
+	"hash"
 	"io"
 	"ldrop/client"
 	"ldrop/dto"
 	"ldrop/service"
 	"ldrop/utils"
 	"log/slog"
+	"os"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"time"
@@ -200,7 +205,27 @@ func (r *Receiver) downloadFile(ctx context.Context, entry *mdns.ServiceEntry, s
 	}
 	defer func() { _ = body.Close() }()
 
-	return r.fileService.Save(item.Name, prog.Reader(body))
+	var hasher hash.Hash
+	src := prog.Reader(body)
+	if item.Sha256 != "" {
+		hasher = sha256.New()
+		src = io.TeeReader(src, hasher)
+	}
+
+	if err := r.fileService.Save(item.Name, src); err != nil {
+		return err
+	}
+
+	if hasher != nil {
+		got := hex.EncodeToString(hasher.Sum(nil))
+		if got != item.Sha256 {
+			path := filepath.Join(r.fileService.DownloadDir(), item.Name)
+			_ = os.Remove(path)
+			return fmt.Errorf("sha256 mismatch: got %s, want %s", got, item.Sha256)
+		}
+		slog.Debug("checksum ok", "item", item.Name)
+	}
+	return nil
 }
 
 func (r *Receiver) downloadDir(ctx context.Context, entry *mdns.ServiceEntry, sessionID, offerID string, item *dto.ShareItem) error {

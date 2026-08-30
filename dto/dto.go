@@ -2,9 +2,11 @@ package dto
 
 import (
 	"crypto/rand"
+	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -38,6 +40,7 @@ type ShareItem struct {
 	Name   string   `json:"name"`
 	Type   ItemType `json:"type"`
 	Size   int64    `json:"size"`
+	Sha256 string   `json:"sha256,omitempty"` // hex, только для файлов
 	Path   string   `json:"-"`
 }
 
@@ -148,9 +151,27 @@ func newShareItem(path string) (*ShareItem, error) {
 	} else {
 		item.Type = ItemFile
 		item.Size = stat.Size()
+		sum, err := fileSha256(abs)
+		if err != nil {
+			return nil, fmt.Errorf("sha256 %s: %w", abs, err)
+		}
+		item.Sha256 = sum
 	}
 
 	return item, nil
+}
+
+func fileSha256(path string) (string, error) {
+	f, err := os.Open(path)
+	if err != nil {
+		return "", err
+	}
+	defer f.Close()
+	h := sha256.New()
+	if _, err := io.Copy(h, f); err != nil {
+		return "", err
+	}
+	return hex.EncodeToString(h.Sum(nil)), nil
 }
 
 func randomID() (string, error) {
