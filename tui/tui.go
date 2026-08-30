@@ -422,7 +422,9 @@ func (m Model) renderSends(h int) string {
 		if i == m.cursors[paneSends] && m.focus == paneSends {
 			cursor = "> "
 		}
-		line := fmt.Sprintf("%s[%s] %s (%d items)", cursor, a.ID, a.Session.Name, len(a.Session.Items))
+		line := fmt.Sprintf("%s[%s] %s (%d items) %s",
+			cursor, a.ID, a.Session.Name, len(a.Session.Items),
+			formatProgress(a.Progress, m.width-30))
 		b.WriteString(activeBar.Render(line) + "\n")
 	}
 	return m.paneStyle(paneSends).Render(b.String())

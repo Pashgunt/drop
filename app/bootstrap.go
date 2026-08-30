@@ -20,6 +20,7 @@ func NewDI(ctx context.Context, cfg *config.Config) *DI {
 	offers := NewOfferManager()
 
 	sender := NewSender(fileHandler, fileService, cfg)
+	fileHandler.SetProgressLookup(sender.GetSessionProgress)
 	receiver := NewReceiver(ctx, client.NewHTTP(cfg.DeviceName), fileService, offers, sender.HasSession)
 
 	return &DI{

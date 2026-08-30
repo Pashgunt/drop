@@ -6,6 +6,7 @@ import (
 	"io"
 	"ldrop/dto"
 	"ldrop/service"
+	"ldrop/utils"
 	"log/slog"
 	"mime"
 	"net/http"
@@ -16,11 +17,42 @@ import (
 )
 
 type FileHandler struct {
-	fileService *service.FileService
+	fileService    *service.FileService
+	progressLookup func(sessionID string) *utils.Progress
 }
 
 func NewFileHandler(fileService *service.FileService) *FileHandler {
 	return &FileHandler{fileService: fileService}
+}
+
+// SetProgressLookup подключает hook — по session_id возвращает Progress
+// раздачи, куда FileHandler инкрементирует байты по мере отдачи.
+func (h *FileHandler) SetProgressLookup(fn func(sessionID string) *utils.Progress) {
+	h.progressLookup = fn
+}
+
+func (h *FileHandler) wrapWriter(w http.ResponseWriter, sessionID string) http.ResponseWriter {
+	if h.progressLookup == nil {
+		return w
+	}
+	prog := h.progressLookup(sessionID)
+	if prog == nil {
+		return w
+	}
+	return &countingWriter{ResponseWriter: w, add: prog.Add}
+}
+
+type countingWriter struct {
+	http.ResponseWriter
+	add func(int64)
+}
+
+func (c *countingWriter) Write(p []byte) (int, error) {
+	n, err := c.ResponseWriter.Write(p)
+	if n > 0 {
+		c.add(int64(n))
+	}
+	return n, err
 }
 
 func (h *FileHandler) HandleManifest(w http.ResponseWriter, r *http.Request) {
@@ -69,6 +101,8 @@ func (h *FileHandler) HandleDownload(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "item is not a file", http.StatusBadRequest)
 		return
 	}
+
+	w = h.wrapWriter(w, sessionID)
 
 	filePath := item.Path
 	fileName := filepath.Base(item.Name)
@@ -158,6 +192,8 @@ func (h *FileHandler) HandleArchive(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "item is not a directory", http.StatusBadRequest)
 		return
 	}
+
+	w = h.wrapWriter(w, sessionID)
 
 	disposition := mime.FormatMediaType("attachment", map[string]string{"filename": item.Name + ".tar.lz4"})
 	w.Header().Set("Content-Disposition", disposition)

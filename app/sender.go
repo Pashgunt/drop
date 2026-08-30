@@ -18,9 +18,10 @@ import (
 )
 
 type ActiveSend struct {
-	ID      string
-	Session *dto.ShareSession
-	cancel  func()
+	ID       string
+	Session  *dto.ShareSession
+	Progress *utils.Progress
+	cancel   func()
 }
 
 type Sender struct {
@@ -157,14 +158,48 @@ func (s *Sender) register(session *dto.ShareSession, cancel func()) string {
 		id = fmt.Sprintf("%s-%d", base, n)
 	}
 
-	s.active[id] = &ActiveSend{ID: id, Session: session, cancel: cancel}
+	// total = сумма размеров файлов; если хоть один item — папка,
+	// total неизвестен (архив может весить больше/меньше суммы файлов).
+	total := int64(0)
+	hasDir := false
+	for _, it := range session.Items {
+		if it.Type == dto.ItemDir {
+			hasDir = true
+			break
+		}
+		total += it.Size
+	}
+	if hasDir {
+		total = -1
+	}
+	prog := utils.NewProgress(fmt.Sprintf("[%s] %s", id, session.Name), total)
+	prog.Start()
+
+	s.active[id] = &ActiveSend{ID: id, Session: session, Progress: prog, cancel: cancel}
 	return id
 }
 
 func (s *Sender) unregister(id string) {
 	s.mu.Lock()
-	defer s.mu.Unlock()
+	a, ok := s.active[id]
 	delete(s.active, id)
+	s.mu.Unlock()
+	if ok && a.Progress != nil {
+		a.Progress.Stop()
+	}
+}
+
+// GetSessionProgress: по full SessionID возвращает Progress активной
+// раздачи (или nil). Используется FileHandler для сквозного счётчика.
+func (s *Sender) GetSessionProgress(sessionID string) *utils.Progress {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for _, a := range s.active {
+		if a.Session.SessionID == sessionID {
+			return a.Progress
+		}
+	}
+	return nil
 }
 
 func (s *Sender) List() []*ActiveSend {
