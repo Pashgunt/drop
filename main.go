@@ -27,7 +27,7 @@ func main() {
 		downloadDir = flag.String("d", "", "override download dir")
 		deviceName  = flag.String("n", "", "override device name")
 		port        = flag.Int("p", -1, "override port (0 = random)")
-		tuiMode     = flag.Bool("tui", false, "launch terminal UI instead of REPL")
+		replMode    = flag.Bool("repl", false, "use classic line-based REPL instead of TUI")
 	)
 	flag.Parse()
 
@@ -53,7 +53,7 @@ func main() {
 
 	di := app.NewDI(ctx, cfg)
 
-	if *tuiMode {
+	if !*replMode {
 		runTUI(ctx, cancel, di, cfg, chSignal)
 		return
 	}
