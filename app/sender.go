@@ -10,8 +10,17 @@ import (
 	"ldrop/server"
 	"ldrop/service"
 	"ldrop/utils"
+	"strings"
+	"sync"
+	"sync/atomic"
 	"time"
 )
+
+type ActiveSend struct {
+	ID      string
+	Session *dto.ShareSession
+	cancel  func()
+}
 
 type Sender struct {
 	peerHandler *handler.PeerHandler
@@ -19,6 +28,9 @@ type Sender struct {
 	peer        *utils.Peer
 	fileService *service.FileService
 	cfg         *config.Config
+
+	mu     sync.Mutex
+	active map[string]*ActiveSend
 }
 
 func NewSender(
@@ -34,30 +46,31 @@ func NewSender(
 		peer:        peer,
 		fileService: fileService,
 		cfg:         cfg,
+		active:      make(map[string]*ActiveSend),
 	}
 }
 
-func (s *Sender) Send(ctx context.Context, file *dto.ShareFileDto) error {
-	deadlineCtx, deadlineCancel := context.WithTimeout(ctx, utils.SenderTimeout)
+func (s *Sender) Send(ctx context.Context, session *dto.ShareSession) (string, error) {
+	sendCtx, sendCancel := context.WithTimeout(ctx, utils.SenderTimeout)
 
 	listener, err := server.NewListener(s.cfg.Port)
 	if err != nil {
-		deadlineCancel()
-		return fmt.Errorf("listen: %w", err)
+		sendCancel()
+		return "", fmt.Errorf("listen: %w", err)
 	}
 
-	mDNSPayload, err := json.Marshal(file)
+	mDNSPayload, err := json.Marshal(session.Summary())
 	if err != nil {
 		_ = listener.Shutdown()
-		deadlineCancel()
-		return fmt.Errorf("marshal payload: %w", err)
+		sendCancel()
+		return "", fmt.Errorf("marshal payload: %w", err)
 	}
 
 	mDNSServer, err := server.NewMDNS(listener, s.cfg.DeviceName, []string{string(mDNSPayload)})
 	if err != nil {
 		_ = listener.Shutdown()
-		deadlineCancel()
-		return fmt.Errorf("mdns: %w", err)
+		sendCancel()
+		return "", fmt.Errorf("mdns: %w", err)
 	}
 
 	httpServer := server.NewHTTP(s.peerHandler, s.fileHandler)
@@ -65,38 +78,126 @@ func (s *Sender) Send(ctx context.Context, file *dto.ShareFileDto) error {
 	go func() {
 		if err := httpServer.Start(listener); err != nil {
 			fmt.Println(err)
-			deadlineCancel()
+			sendCancel()
 		}
 	}()
 
-	s.fileService.Share(file)
+	s.fileService.Share(session)
 
-	// Готово, когда после первого пира счётчик активных вернулся в 0.
+	cancelled := &atomic.Bool{}
+	cancelOnce := &sync.Once{}
+	doCancel := func() {
+		cancelOnce.Do(func() {
+			cancelled.Store(true)
+			_ = mDNSServer.Shutdown()
+			_ = httpServer.ForceClose()
+			_ = listener.Shutdown()
+			sendCancel()
+		})
+	}
+
+	shortID := s.register(session, doCancel)
+
 	allDoneCh := make(chan struct{})
 	go func() {
 		select {
 		case <-s.peer.Started():
-		case <-deadlineCtx.Done():
+		case <-sendCtx.Done():
 			return
 		}
-		s.peer.WaitAll()
-		close(allDoneCh)
+		waitCh := make(chan struct{})
+		go func() {
+			s.peer.WaitAll()
+			close(waitCh)
+		}()
+		select {
+		case <-waitCh:
+			close(allDoneCh)
+		case <-sendCtx.Done():
+		}
 	}()
 
 	go func() {
 		select {
-		case <-deadlineCtx.Done():
+		case <-sendCtx.Done():
 		case <-allDoneCh:
 		}
 		_ = mDNSServer.Shutdown()
-		s.peer.WaitAll()
-		s.fileService.Remove(file.FileID)
+		s.fileService.Remove(session.SessionID)
 		shutdownCtx, shutdownCancel := context.WithTimeout(context.Background(), 5*time.Second)
 		defer shutdownCancel()
-		_ = httpServer.Close(shutdownCtx)
+		if cancelled.Load() {
+			_ = httpServer.ForceClose()
+		} else {
+			_ = httpServer.Close(shutdownCtx)
+		}
 		_ = listener.Shutdown()
-		deadlineCancel()
+		s.unregister(shortID)
+		sendCancel()
 	}()
 
-	return nil
+	return shortID, nil
+}
+
+func (s *Sender) register(session *dto.ShareSession, cancel func()) string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	base := session.SessionID
+	if len(base) > 8 {
+		base = base[:8]
+	}
+	id := base
+	for n := 1; ; n++ {
+		if _, exists := s.active[id]; !exists {
+			break
+		}
+		id = fmt.Sprintf("%s-%d", base, n)
+	}
+
+	s.active[id] = &ActiveSend{ID: id, Session: session, cancel: cancel}
+	return id
+}
+
+func (s *Sender) unregister(id string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	delete(s.active, id)
+}
+
+func (s *Sender) List() []*ActiveSend {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	out := make([]*ActiveSend, 0, len(s.active))
+	for _, a := range s.active {
+		out = append(out, a)
+	}
+	return out
+}
+
+// Cancel останавливает активную раздачу по точному id или уникальному префиксу.
+func (s *Sender) Cancel(idOrPrefix string) (string, bool) {
+	s.mu.Lock()
+	if a, ok := s.active[idOrPrefix]; ok {
+		s.mu.Unlock()
+		a.cancel()
+		return a.ID, true
+	}
+	var match *ActiveSend
+	for id, a := range s.active {
+		if strings.HasPrefix(id, idOrPrefix) {
+			if match != nil {
+				s.mu.Unlock()
+				return "", false
+			}
+			match = a
+		}
+	}
+	s.mu.Unlock()
+	if match == nil {
+		return "", false
+	}
+	match.cancel()
+	return match.ID, true
 }

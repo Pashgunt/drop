@@ -1,8 +1,10 @@
 package handler
 
 import (
+	"encoding/json"
 	"fmt"
 	"io"
+	"ldrop/dto"
 	"ldrop/service"
 	"mime"
 	"net/http"
@@ -20,6 +22,29 @@ func NewFileHandler(fileService *service.FileService) *FileHandler {
 	return &FileHandler{fileService: fileService}
 }
 
+func (h *FileHandler) HandleManifest(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodGet {
+		w.Header().Set("Allow", "GET")
+		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+		return
+	}
+
+	sessionID := r.URL.Query().Get("session_id")
+	if sessionID == "" {
+		http.Error(w, "session_id is required", http.StatusBadRequest)
+		return
+	}
+
+	session, ok := h.fileService.GetSession(sessionID)
+	if !ok {
+		http.Error(w, "unknown session", http.StatusNotFound)
+		return
+	}
+
+	w.Header().Set("Content-Type", "application/json")
+	_ = json.NewEncoder(w).Encode(session)
+}
+
 func (h *FileHandler) HandleDownload(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodGet && r.Method != http.MethodHead {
 		w.Header().Set("Allow", "GET, HEAD")
@@ -27,21 +52,25 @@ func (h *FileHandler) HandleDownload(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	fileID := r.URL.Query().Get("file_id")
-
-	if fileID == "" {
-		http.Error(w, "file_id is required", http.StatusBadRequest)
+	sessionID := r.URL.Query().Get("session_id")
+	itemID := r.URL.Query().Get("item_id")
+	if sessionID == "" || itemID == "" {
+		http.Error(w, "session_id and item_id are required", http.StatusBadRequest)
 		return
 	}
 
-	shareFile, ok := h.fileService.Get(fileID)
+	item, ok := h.fileService.GetItem(sessionID, itemID)
 	if !ok {
-		http.Error(w, "unknown file", http.StatusNotFound)
+		http.Error(w, "unknown item", http.StatusNotFound)
+		return
+	}
+	if item.Type != dto.ItemFile {
+		http.Error(w, "item is not a file", http.StatusBadRequest)
 		return
 	}
 
-	filePath := shareFile.GetFilePath()
-	fileName := filepath.Base(shareFile.FileName)
+	filePath := item.Path
+	fileName := filepath.Base(item.Name)
 
 	fileInfo, err := os.Stat(filePath)
 	if os.IsNotExist(err) {
@@ -66,7 +95,6 @@ func (h *FileHandler) HandleDownload(w http.ResponseWriter, r *http.Request) {
 	// Проверяем наличие заголовка Range
 	rangeHeader := r.Header.Get("Range")
 	if rangeHeader != "" {
-		// Парсим Range заголовок
 		byteRange, err := parseRangeHeader(rangeHeader, fileSize)
 		if err != nil {
 			w.Header().Set("Content-Range", fmt.Sprintf("bytes */%d", fileSize))
@@ -77,14 +105,12 @@ func (h *FileHandler) HandleDownload(w http.ResponseWriter, r *http.Request) {
 		start := byteRange.start
 		end := byteRange.end
 
-		// Проверяем валидность диапазона
 		if start > fileSize || end > fileSize || start > end {
 			w.Header().Set("Content-Range", fmt.Sprintf("bytes */%d", fileSize))
 			http.Error(w, "Range not satisfiable", http.StatusRequestedRangeNotSatisfiable)
 			return
 		}
 
-		// Устанавливаем заголовки для частичного контента
 		w.Header().Set("Content-Range", fmt.Sprintf("bytes %d-%d/%d", start, end, fileSize))
 		w.Header().Set("Content-Length", fmt.Sprintf("%d", end-start+1))
 		w.Header().Set("Content-Disposition", disposition)
@@ -92,20 +118,15 @@ func (h *FileHandler) HandleDownload(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Accept-Ranges", "bytes")
 		w.WriteHeader(http.StatusPartialContent)
 
-		// Копируем только запрошенный диапазон
-		_, err = file.Seek(start, 0)
-		if err != nil {
-			http.Error(w, "Error seeking file: "+err.Error(), http.StatusInternalServerError)
+		if _, err := file.Seek(start, 0); err != nil {
 			return
 		}
-
 		if _, err := io.CopyN(w, file, end-start+1); err != nil && err != io.EOF {
 			return
 		}
 		return
 	}
 
-	// Обычная загрузка всего файла
 	w.Header().Set("Content-Disposition", disposition)
 	w.Header().Set("Content-Type", "application/octet-stream")
 	w.Header().Set("Content-Length", fmt.Sprintf("%d", fileSize))
@@ -114,15 +135,48 @@ func (h *FileHandler) HandleDownload(w http.ResponseWriter, r *http.Request) {
 	http.ServeFile(w, r, filePath)
 }
 
-// Структура для хранения диапазона байт
+// HandleArchive стримит папку как tar-архив, сжатый lz4. Range не поддерживается.
+func (h *FileHandler) HandleArchive(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodGet {
+		w.Header().Set("Allow", "GET")
+		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+		return
+	}
+
+	sessionID := r.URL.Query().Get("session_id")
+	itemID := r.URL.Query().Get("item_id")
+	if sessionID == "" || itemID == "" {
+		http.Error(w, "session_id and item_id are required", http.StatusBadRequest)
+		return
+	}
+
+	item, ok := h.fileService.GetItem(sessionID, itemID)
+	if !ok {
+		http.Error(w, "unknown item", http.StatusNotFound)
+		return
+	}
+	if item.Type != dto.ItemDir {
+		http.Error(w, "item is not a directory", http.StatusBadRequest)
+		return
+	}
+
+	disposition := mime.FormatMediaType("attachment", map[string]string{"filename": item.Name + ".tar.lz4"})
+	w.Header().Set("Content-Disposition", disposition)
+	w.Header().Set("Content-Type", "application/octet-stream")
+
+	if err := h.fileService.WriteDirArchive(item.Path, w); err != nil {
+		// Заголовки уже отправлены — только логируем и обрываем поток.
+		fmt.Println("archive stream:", err)
+		return
+	}
+}
+
 type byteRange struct {
 	start int64
 	end   int64
 }
 
-// Парсер заголовка Range
 func parseRangeHeader(rangeHeader string, fileSize int64) (byteRange, error) {
-	// Ожидаем формат: bytes=start-end
 	if !strings.HasPrefix(rangeHeader, "bytes=") {
 		return byteRange{}, fmt.Errorf("invalid range format")
 	}
@@ -149,11 +203,9 @@ func parseRangeHeader(rangeHeader string, fileSize int64) (byteRange, error) {
 			return byteRange{}, fmt.Errorf("invalid end range")
 		}
 	} else {
-		// Если end не указан, используем конец файла
 		end = fileSize - 1
 	}
 
-	// Если start не указан (формат: bytes=-N), это означает последние N байт
 	if parts[0] == "" && parts[1] != "" {
 		count := end
 		start = fileSize - count

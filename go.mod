@@ -4,6 +4,7 @@ go 1.26
 
 require (
 	github.com/hashicorp/mdns v1.0.7
+	github.com/pierrec/lz4/v4 v4.1.29
 	golang.org/x/sync v0.22.0
 )
 

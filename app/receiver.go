@@ -2,6 +2,7 @@ package app
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"ldrop/client"
@@ -9,6 +10,7 @@ import (
 	"ldrop/service"
 	"ldrop/utils"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/hashicorp/mdns"
@@ -20,9 +22,10 @@ type Receiver struct {
 	ctx           context.Context
 	ctxCancelFunc context.CancelFunc
 	fileService   *service.FileService
+	offers        *OfferManager
 }
 
-func NewReceiver(ctx context.Context, client *client.HTTP, fileService *service.FileService) *Receiver {
+func NewReceiver(ctx context.Context, client *client.HTTP, fileService *service.FileService, offers *OfferManager) *Receiver {
 	ctxReceiver, cancelReceiver := context.WithCancel(ctx)
 
 	return &Receiver{
@@ -31,6 +34,7 @@ func NewReceiver(ctx context.Context, client *client.HTTP, fileService *service.
 		ctx:           ctxReceiver,
 		ctxCancelFunc: cancelReceiver,
 		fileService:   fileService,
+		offers:        offers,
 	}
 }
 
@@ -82,37 +86,95 @@ func (r *Receiver) handleTransfer(entry *mdns.ServiceEntry) {
 		return
 	}
 
-	shareFile, err := dto.NewShareFileDtoFromEntry(entry.Info)
+	summary, err := dto.NewSessionSummaryFromEntry(entry.Info)
 	if err != nil {
 		fmt.Println(err)
 		return
 	}
 
-	if err := r.download(shareFile, entry); err != nil {
+	session, err := r.client.Manifest(r.ctx, entry, summary.SessionID)
+	if err != nil {
 		fmt.Println(err)
 		return
+	}
+
+	offer := r.offers.Add(session, entry, senderName(entry))
+	printOffer(offer)
+
+	accepted, err := offer.Wait(r.ctx)
+	r.offers.Remove(offer.ID)
+	if err != nil {
+		return
+	}
+
+	if !accepted {
+		fmt.Printf("[%s] отклонено\n", offer.ID)
+		if err := r.client.DoWithRetry(r.ctx, entry, r.client.Done, utils.RetryCount); err != nil {
+			fmt.Println(err)
+		}
+		return
+	}
+
+	transferCtx, transferCancel := context.WithCancel(r.ctx)
+	r.offers.StartActive(offer.ID, session, transferCancel)
+	defer func() {
+		r.offers.EndActive(offer.ID)
+		transferCancel()
+	}()
+
+	fmt.Printf("[%s] скачиваю %s (%d элементов)\n", offer.ID, session.Name, len(session.Items))
+
+	for _, item := range session.Items {
+		if err := r.downloadItem(transferCtx, entry, session.SessionID, offer.ID, item); err != nil {
+			if errors.Is(err, context.Canceled) || errors.Is(transferCtx.Err(), context.Canceled) {
+				fmt.Printf("[%s] отменено\n", offer.ID)
+			} else {
+				fmt.Printf("[%s] ошибка: %v\n", offer.ID, err)
+			}
+			// Отправитель ждёт Done — шлём даже при отмене, чтобы не висел.
+			if err := r.client.DoWithRetry(r.ctx, entry, r.client.Done, utils.RetryCount); err != nil {
+				fmt.Println(err)
+			}
+			return
+		}
 	}
 
 	if err := r.client.DoWithRetry(r.ctx, entry, r.client.Done, utils.RetryCount); err != nil {
 		fmt.Println(err)
 		return
 	}
+	fmt.Printf("[%s] готово\n", offer.ID)
 }
 
-func (r *Receiver) download(shareFile *dto.ShareFileDto, entry *mdns.ServiceEntry) error {
-	if shareFile.FileSize > utils.RangeThreshold {
-		out, err := r.fileService.OpenSaveFile(shareFile.FileName)
+func (r *Receiver) downloadItem(ctx context.Context, entry *mdns.ServiceEntry, sessionID, offerID string, item *dto.ShareItem) error {
+	switch item.Type {
+	case dto.ItemFile:
+		return r.downloadFile(ctx, entry, sessionID, offerID, item)
+	case dto.ItemDir:
+		return r.downloadDir(ctx, entry, sessionID, offerID, item)
+	default:
+		return fmt.Errorf("unknown item type: %s", item.Type)
+	}
+}
+
+func (r *Receiver) downloadFile(ctx context.Context, entry *mdns.ServiceEntry, sessionID, offerID string, item *dto.ShareItem) error {
+	prog := utils.NewProgress(fmt.Sprintf("[%s] %s", offerID, item.Name), item.Size)
+	prog.Start()
+	defer prog.Stop()
+
+	if item.Size > utils.RangeThreshold {
+		out, err := r.fileService.OpenSaveFile(item.Name)
 		if err != nil {
 			return err
 		}
 		defer func() { _ = out.Close() }()
 
-		return r.client.DownloadRange(r.ctx, entry, shareFile, out)
+		return r.client.DownloadRange(ctx, entry, sessionID, item, out, prog.Add)
 	}
 
 	var body io.ReadCloser
-	err := r.client.DoWithRetry(r.ctx, entry, func(e *mdns.ServiceEntry) error {
-		b, err := r.client.Download(r.ctx, e, shareFile)
+	err := r.client.DoWithRetry(ctx, entry, func(e *mdns.ServiceEntry) error {
+		b, err := r.client.Download(ctx, e, sessionID, item.ItemID)
 		if err != nil {
 			return err
 		}
@@ -124,7 +186,51 @@ func (r *Receiver) download(shareFile *dto.ShareFileDto, entry *mdns.ServiceEntr
 	}
 	defer func() { _ = body.Close() }()
 
-	return r.fileService.Save(shareFile.FileName, body)
+	return r.fileService.Save(item.Name, prog.Reader(body))
+}
+
+func (r *Receiver) downloadDir(ctx context.Context, entry *mdns.ServiceEntry, sessionID, offerID string, item *dto.ShareItem) error {
+	// total неизвестен: считаем сжатые байты (lz4-поток).
+	prog := utils.NewProgress(fmt.Sprintf("[%s] %s", offerID, item.Name), -1)
+	prog.Start()
+	defer prog.Stop()
+
+	body, err := r.client.DownloadArchive(ctx, entry, sessionID, item.ItemID)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = body.Close() }()
+
+	return r.fileService.ExtractDirArchive(item.Name, prog.Reader(body))
+}
+
+// senderName пробует достать человеческое имя из mDNS instance name.
+// Формат: <deviceName>-<unixnano>, отрезаем последний '-<суффикс>'.
+func senderName(entry *mdns.ServiceEntry) string {
+	name := entry.Name
+	if i := strings.Index(name, "."); i > 0 {
+		name = name[:i]
+	}
+	if i := strings.LastIndex(name, "-"); i > 0 {
+		name = name[:i]
+	}
+	if name == "" {
+		return entry.Host
+	}
+	return name
+}
+
+func printOffer(o *Offer) {
+	fmt.Printf("\nПредложение [%s] от %s: %s (элементов: %d)\n",
+		o.ID, o.From, o.Session.Name, len(o.Session.Items))
+	for _, it := range o.Session.Items {
+		if it.Type == dto.ItemDir {
+			fmt.Printf("  - %s (папка, lz4)\n", it.Name)
+		} else {
+			fmt.Printf("  - %s (%d байт)\n", it.Name, it.Size)
+		}
+	}
+	fmt.Printf("подтвердить: accept %s   отклонить: reject %s\n", o.ID, o.ID)
 }
 
 func (r *Receiver) Close() {

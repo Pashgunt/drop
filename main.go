@@ -100,18 +100,62 @@ func handleCommand(ctx context.Context, di *app.DI, cfg *config.Config, startOnc
 	case "send":
 		rest := strings.TrimSpace(strings.TrimPrefix(trimmed, fields[0]))
 		if rest == "" {
-			fmt.Println("send: path is required")
+			fmt.Println("send: at least one path is required")
 			return
 		}
-		file, err := dto.NewShareFileDto(rest)
+		paths, err := parsePaths(rest)
 		if err != nil {
 			fmt.Println(err)
 			return
 		}
-		fmt.Println("Sending...")
-		if err := di.Sender.Send(ctx, file); err != nil {
+		session, err := dto.NewShareSession(paths)
+		if err != nil {
 			fmt.Println(err)
+			return
 		}
+		fmt.Printf("Sending %d item(s)...\n", len(session.Items))
+		id, err := di.Sender.Send(ctx, session)
+		if err != nil {
+			fmt.Println(err)
+			return
+		}
+		fmt.Printf("Раздача [%s] запущена (cancel %s для отмены)\n", id, id)
+
+	case "pending":
+		offers := di.Offers.List()
+		if len(offers) == 0 {
+			fmt.Println("нет ожидающих раздач")
+			return
+		}
+		for _, o := range offers {
+			fmt.Printf("  [%s] от %s: %s (элементов: %d)\n",
+				o.ID, o.From, o.Session.Name, len(o.Session.Items))
+		}
+
+	case "accept":
+		handleDecision(di, fields, true)
+
+	case "reject":
+		handleDecision(di, fields, false)
+
+	case "active":
+		sends := di.Sender.List()
+		recvs := di.Offers.ActiveList()
+		if len(sends) == 0 && len(recvs) == 0 {
+			fmt.Println("нет активных передач")
+			return
+		}
+		for _, a := range sends {
+			fmt.Printf("  [%s] раздача: %s (элементов: %d)\n",
+				a.ID, a.Session.Name, len(a.Session.Items))
+		}
+		for _, a := range recvs {
+			fmt.Printf("  [%s] приём:   %s (элементов: %d)\n",
+				a.ID, a.Session.Name, len(a.Session.Items))
+		}
+
+	case "cancel":
+		handleCancel(di, fields)
 
 	case "config":
 		if len(fields) == 1 {
@@ -163,14 +207,165 @@ func editConfig(cfg *config.Config) error {
 
 func printHelp() {
 	fmt.Println("commands:")
-	fmt.Println("  start                        — начать слушать раздачи")
-	fmt.Println("  send <path>                  — расшарить файл")
-	fmt.Println("  config                       — показать текущий конфиг")
-	fmt.Println("  config edit                  — открыть конфиг в $EDITOR")
-	fmt.Println("  config set <key> <value>     — задать поле (download_dir | device_name | port)")
-	fmt.Println("  help                         — эта справка")
+	fmt.Println("  start                                  — начать слушать раздачи")
+	fmt.Println("  send <path> [<path> ...]               — расшарить файлы/папки одной сессией")
+	fmt.Println("                                           (папки жмутся lz4 на лету;")
+	fmt.Println("                                            пути с пробелами — в кавычках)")
+	fmt.Println("  pending                                — список раздач, ждущих решения")
+	fmt.Println("  accept [<id>|all]                      — принять раздачу")
+	fmt.Println("  reject [<id>|all]                      — отклонить раздачу")
+	fmt.Println("  active                                 — список активных передач (приём + раздача)")
+	fmt.Println("  cancel [<id>|all]                      — отменить активную передачу")
+	fmt.Println("  config                                 — показать текущий конфиг")
+	fmt.Println("  config edit                            — открыть конфиг в $EDITOR")
+	fmt.Println("  config set <key> <value>               — задать поле (download_dir | device_name | port)")
+	fmt.Println("  help                                   — эта справка")
 	fmt.Println()
 	fmt.Println("flags at start:")
 	fmt.Println("  -config <path>  -d <dir>  -n <name>  -p <port>")
 	fmt.Println()
+}
+
+func handleDecision(di *app.DI, fields []string, accept bool) {
+	verb := "принять"
+	if !accept {
+		verb = "отклонить"
+	}
+
+	offers := di.Offers.List()
+	if len(offers) == 0 {
+		fmt.Printf("нечего %s\n", verb)
+		return
+	}
+
+	if len(fields) < 2 {
+		if len(offers) != 1 {
+			fmt.Printf("уточните id (%s <id> | %s all)\n", fields[0], fields[0])
+			return
+		}
+		decideOne(offers[0], accept)
+		return
+	}
+
+	if fields[1] == "all" {
+		for _, o := range offers {
+			decideOne(o, accept)
+		}
+		return
+	}
+
+	o, ok := di.Offers.Find(fields[1])
+	if !ok {
+		fmt.Printf("не найдено или неоднозначно: %s\n", fields[1])
+		return
+	}
+	decideOne(o, accept)
+}
+
+func handleCancel(di *app.DI, fields []string) {
+	sends := di.Sender.List()
+	recvs := di.Offers.ActiveList()
+	total := len(sends) + len(recvs)
+	if total == 0 {
+		fmt.Println("нет активных передач")
+		return
+	}
+
+	if len(fields) < 2 {
+		if total != 1 {
+			fmt.Println("уточните id (cancel <id> | cancel all)")
+			return
+		}
+		if len(sends) == 1 {
+			cancelSend(di, sends[0].ID)
+		} else {
+			cancelRecv(di, recvs[0].ID)
+		}
+		return
+	}
+
+	if fields[1] == "all" {
+		for _, a := range recvs {
+			cancelRecv(di, a.ID)
+		}
+		for _, a := range sends {
+			cancelSend(di, a.ID)
+		}
+		return
+	}
+
+	if id, ok := di.Offers.CancelActive(fields[1]); ok {
+		fmt.Printf("[%s] приём отменён\n", id)
+		return
+	}
+	if id, ok := di.Sender.Cancel(fields[1]); ok {
+		fmt.Printf("[%s] раздача отменена\n", id)
+		return
+	}
+	fmt.Printf("не найдено или неоднозначно: %s\n", fields[1])
+}
+
+func cancelSend(di *app.DI, id string) {
+	if realID, ok := di.Sender.Cancel(id); ok {
+		fmt.Printf("[%s] раздача отменена\n", realID)
+	}
+}
+
+func cancelRecv(di *app.DI, id string) {
+	if realID, ok := di.Offers.CancelActive(id); ok {
+		fmt.Printf("[%s] приём отменён\n", realID)
+	}
+}
+
+func decideOne(o *app.Offer, accept bool) {
+	action := "accepted"
+	if !accept {
+		action = "rejected"
+	}
+	if !o.Decide(accept) {
+		fmt.Printf("[%s] уже решено\n", o.ID)
+		return
+	}
+	fmt.Printf("[%s] %s\n", o.ID, action)
+}
+
+// parsePaths splits a command-line-style string into tokens, honoring
+// double quotes and backslash escapes so paths with spaces work.
+func parsePaths(s string) ([]string, error) {
+	var out []string
+	var cur strings.Builder
+	inQuote := false
+	escaped := false
+
+	for _, r := range s {
+		if escaped {
+			cur.WriteRune(r)
+			escaped = false
+			continue
+		}
+		switch {
+		case r == '\\':
+			escaped = true
+		case r == '"':
+			inQuote = !inQuote
+		case !inQuote && (r == ' ' || r == '\t'):
+			if cur.Len() > 0 {
+				out = append(out, cur.String())
+				cur.Reset()
+			}
+		default:
+			cur.WriteRune(r)
+		}
+	}
+
+	if inQuote {
+		return nil, fmt.Errorf("unterminated quoted path")
+	}
+	if cur.Len() > 0 {
+		out = append(out, cur.String())
+	}
+	if len(out) == 0 {
+		return nil, fmt.Errorf("no paths provided")
+	}
+	return out, nil
 }
