@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"ldrop/dto"
+	"ldrop/utils"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -12,9 +13,10 @@ import (
 )
 
 type ActiveTransfer struct {
-	ID      string
-	Session *dto.ShareSession
-	cancel  context.CancelFunc
+	ID       string
+	Session  *dto.ShareSession
+	Progress *utils.Progress
+	cancel   context.CancelFunc
 }
 
 type Offer struct {
@@ -63,6 +65,15 @@ func (m *OfferManager) StartActive(id string, session *dto.ShareSession, cancel 
 	m.activeMu.Lock()
 	defer m.activeMu.Unlock()
 	m.active[id] = &ActiveTransfer{ID: id, Session: session, cancel: cancel}
+}
+
+// SetProgress привязывает прогресс к активной передаче — TUI опрашивает его.
+func (m *OfferManager) SetProgress(id string, p *utils.Progress) {
+	m.activeMu.Lock()
+	defer m.activeMu.Unlock()
+	if a, ok := m.active[id]; ok {
+		a.Progress = p
+	}
 }
 
 func (m *OfferManager) EndActive(id string) {

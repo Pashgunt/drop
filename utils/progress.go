@@ -9,6 +9,10 @@ import (
 
 const progressInterval = 2 * time.Second
 
+// SilentMode отключает периодический fmt.Println из Progress.Start.
+// Ставится TUI, чтобы отображать состояние через Snapshot() вместо stdout.
+var SilentMode = false
+
 type Progress struct {
 	label  string
 	total  int64
@@ -33,6 +37,12 @@ func (p *Progress) Add(n int64) {
 
 func (p *Progress) Start() {
 	p.start = time.Now()
+	if SilentMode {
+		// TUI сам опрашивает Snapshot() — только не забываем "закрыть" doneCh,
+		// чтобы Stop не блокировался.
+		close(p.doneCh)
+		return
+	}
 	go func() {
 		defer close(p.doneCh)
 		ticker := time.NewTicker(progressInterval)
@@ -56,8 +66,33 @@ func (p *Progress) Stop() {
 	}
 	close(p.stopCh)
 	<-p.doneCh
-	p.print(true)
+	if !SilentMode {
+		p.print(true)
+	}
 }
+
+// Snapshot возвращает текущее состояние — для внешнего опроса (TUI).
+type Snapshot struct {
+	Done    int64
+	Total   int64
+	Elapsed time.Duration
+	Speed   float64 // байт/с, скользящее с начала передачи
+}
+
+func (p *Progress) Snapshot() Snapshot {
+	done := p.done.Load()
+	elapsed := time.Since(p.start)
+	if p.start.IsZero() {
+		elapsed = 0
+	}
+	speed := 0.0
+	if elapsed > 0 {
+		speed = float64(done) / elapsed.Seconds()
+	}
+	return Snapshot{Done: done, Total: p.total, Elapsed: elapsed, Speed: speed}
+}
+
+func (p *Progress) Label() string { return p.label }
 
 func (p *Progress) Reader(r io.Reader) io.Reader {
 	return &progressReader{r: r, add: p.Add}
@@ -114,6 +149,10 @@ func (p *Progress) print(final bool) {
 	}
 	fmt.Println(line)
 }
+
+// HumanBytes/HumanDuration — публичные для TUI.
+func HumanBytes(b int64) string     { return humanBytes(b) }
+func HumanDuration(d time.Duration) string { return humanDuration(d) }
 
 func humanBytes(b int64) string {
 	const unit = 1024

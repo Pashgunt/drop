@@ -1,12 +1,13 @@
 BINARY := ldrop
 PKG    := ./...
 
-.PHONY: build run test test-race cover vet fmt tidy clean help
+.PHONY: build run tui test test-race cover cover-html vet fmt tidy clean help
 
 help:
 	@echo "targets:"
 	@echo "  build       — go build -o $(BINARY)"
 	@echo "  run         — go run ."
+	@echo "  tui         — go run . -tui"
 	@echo "  test        — go test $(PKG)"
 	@echo "  test-race   — go test -race -count=1 $(PKG)"
 	@echo "  cover       — покрытие по пакетам (текст)"
@@ -21,6 +22,9 @@ build:
 
 run:
 	go run .
+
+tui:
+	go run . -tui
 
 test:
 	go test $(PKG)

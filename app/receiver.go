@@ -158,6 +158,7 @@ func (r *Receiver) downloadItem(ctx context.Context, entry *mdns.ServiceEntry, s
 
 func (r *Receiver) downloadFile(ctx context.Context, entry *mdns.ServiceEntry, sessionID, offerID string, item *dto.ShareItem) error {
 	prog := utils.NewProgress(fmt.Sprintf("[%s] %s", offerID, item.Name), item.Size)
+	r.offers.SetProgress(offerID, prog)
 	prog.Start()
 	defer prog.Stop()
 
@@ -180,6 +181,7 @@ func (r *Receiver) downloadFile(ctx context.Context, entry *mdns.ServiceEntry, s
 
 func (r *Receiver) downloadDir(ctx context.Context, entry *mdns.ServiceEntry, sessionID, offerID string, item *dto.ShareItem) error {
 	prog := utils.NewProgress(fmt.Sprintf("[%s] %s", offerID, item.Name), -1)
+	r.offers.SetProgress(offerID, prog)
 	prog.Start()
 	defer prog.Stop()
 

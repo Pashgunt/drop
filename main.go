@@ -5,15 +5,20 @@ import (
 	"context"
 	"flag"
 	"fmt"
+	"io"
 	"ldrop/app"
 	"ldrop/config"
 	"ldrop/dto"
+	"ldrop/tui"
+	"ldrop/utils"
 	"os"
 	"os/exec"
 	"os/signal"
 	"strings"
 	"sync"
 	"syscall"
+
+	tea "github.com/charmbracelet/bubbletea"
 )
 
 func main() {
@@ -22,6 +27,7 @@ func main() {
 		downloadDir = flag.String("d", "", "override download dir")
 		deviceName  = flag.String("n", "", "override device name")
 		port        = flag.Int("p", -1, "override port (0 = random)")
+		tuiMode     = flag.Bool("tui", false, "launch terminal UI instead of REPL")
 	)
 	flag.Parse()
 
@@ -46,6 +52,12 @@ func main() {
 	defer cancel()
 
 	di := app.NewDI(ctx, cfg)
+
+	if *tuiMode {
+		runTUI(ctx, cancel, di, cfg, chSignal)
+		return
+	}
+
 	commandChan := make(chan string)
 
 	go func() {
@@ -76,6 +88,64 @@ func main() {
 	}()
 
 	<-chSignal
+	cancel()
+}
+
+func runTUI(ctx context.Context, cancel context.CancelFunc, di *app.DI, cfg *config.Config, chSignal chan os.Signal) {
+	// Заглушаем периодический fmt.Println из Progress — TUI сам отображает
+	// состояние через Snapshot(); одиночные события ловим через stdout-pipe.
+	utils.SilentMode = true
+
+	origStdout := os.Stdout
+	pr, pw, err := os.Pipe()
+	if err != nil {
+		fmt.Fprintln(os.Stderr, "pipe:", err)
+		return
+	}
+	os.Stdout = pw
+
+	// Автостарт приёмника — в TUI-режиме это ожидаемое поведение.
+	go di.Receiver.Listen()
+
+	// Читаем перехваченный stdout построчно и льём в лог TUI.
+	go func() {
+		sc := bufio.NewScanner(pr)
+		sc.Buffer(make([]byte, 64*1024), 1024*1024)
+		for sc.Scan() {
+			select {
+			case tui.LogChan <- sc.Text():
+			default:
+			}
+		}
+	}()
+
+	model := tui.New(di, cfg, ctx)
+	p := tea.NewProgram(model,
+		tea.WithOutput(origStdout),
+		tea.WithInput(os.Stdin),
+		tea.WithAltScreen(),
+	)
+
+	// SIGINT/SIGTERM извне тоже гасят программу.
+	go func() {
+		select {
+		case <-chSignal:
+			p.Quit()
+		case <-ctx.Done():
+			p.Quit()
+		}
+	}()
+
+	if _, err := p.Run(); err != nil {
+		os.Stdout = origStdout
+		_ = pw.Close()
+		fmt.Fprintln(os.Stderr, "tui:", err)
+		return
+	}
+
+	os.Stdout = origStdout
+	_ = pw.Close()
+	_, _ = io.Copy(io.Discard, pr) // осушить пайп
 	cancel()
 }
 
