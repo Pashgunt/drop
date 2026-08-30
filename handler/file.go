@@ -92,7 +92,6 @@ func (h *FileHandler) HandleDownload(w http.ResponseWriter, r *http.Request) {
 	fileSize := fileInfo.Size()
 	disposition := mime.FormatMediaType("attachment", map[string]string{"filename": fileName})
 
-	// Проверяем наличие заголовка Range
 	rangeHeader := r.Header.Get("Range")
 	if rangeHeader != "" {
 		byteRange, err := parseRangeHeader(rangeHeader, fileSize)
@@ -135,7 +134,6 @@ func (h *FileHandler) HandleDownload(w http.ResponseWriter, r *http.Request) {
 	http.ServeFile(w, r, filePath)
 }
 
-// HandleArchive стримит папку как tar-архив, сжатый lz4. Range не поддерживается.
 func (h *FileHandler) HandleArchive(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodGet {
 		w.Header().Set("Allow", "GET")
@@ -165,7 +163,6 @@ func (h *FileHandler) HandleArchive(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", "application/octet-stream")
 
 	if err := h.fileService.WriteDirArchive(item.Path, w); err != nil {
-		// Заголовки уже отправлены — только логируем и обрываем поток.
 		fmt.Println("archive stream:", err)
 		return
 	}

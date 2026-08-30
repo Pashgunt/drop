@@ -7,14 +7,11 @@ import (
 	"net"
 )
 
-// Listener держит UDP-сокет и TLS-конфиг для QUIC/HTTP3.
 type Listener struct {
 	conn *net.UDPConn
 	tls  *tls.Config
 }
 
-// NewListener bindит UDP-сокет на порт. port=0 — свободный.
-// TLS-конфиг генерируется каждый раз новый (self-signed, срок 24 ч).
 func NewListener(port int) (*Listener, error) {
 	addr, err := net.ResolveUDPAddr("udp", fmt.Sprintf(":%d", port))
 	if err != nil {
@@ -24,7 +21,6 @@ func NewListener(port int) (*Listener, error) {
 	if err != nil {
 		return nil, err
 	}
-	// Best-effort: OS может ограничить сверху (см. sysctl net.inet.udp.recvspace).
 	_ = conn.SetReadBuffer(utils.UDPBufferSize)
 	_ = conn.SetWriteBuffer(utils.UDPBufferSize)
 

@@ -58,8 +58,6 @@ func (s *HTTP) Close(ctx context.Context) error {
 	return s.server.Shutdown(ctx)
 }
 
-// ForceClose немедленно закрывает все активные соединения без graceful.
-// Используется при отмене раздачи, чтобы получатель сразу увидел EOF.
 func (s *HTTP) ForceClose() error {
 	return s.server.Close()
 }

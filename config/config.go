@@ -30,10 +30,6 @@ func Default() *Config {
 	}
 }
 
-// DefaultPath returns the OS-specific location of the config file:
-//   - macOS: ~/Library/Application Support/ldrop/config.json
-//   - Linux: $XDG_CONFIG_HOME/ldrop/config.json (or ~/.config/ldrop/config.json)
-//   - Windows: %AppData%/ldrop/config.json
 func DefaultPath() (string, error) {
 	dir, err := os.UserConfigDir()
 	if err != nil {
@@ -42,9 +38,6 @@ func DefaultPath() (string, error) {
 	return filepath.Join(dir, "ldrop", "config.json"), nil
 }
 
-// Load reads the config file at path (or DefaultPath if empty). If the
-// file is missing it is created with defaults so the user always has a
-// concrete file to edit.
 func Load(path string) (*Config, error) {
 	if path == "" {
 		p, err := DefaultPath()
@@ -97,14 +90,10 @@ func (c *Config) Path() string {
 	return c.path
 }
 
-// ExpandDownloadDir returns DownloadDir with a leading ~ expanded to
-// the user's home directory.
 func (c *Config) ExpandDownloadDir() string {
 	return expandHome(c.DownloadDir)
 }
 
-// Set updates a single field by key. Returns an error for unknown keys
-// or invalid values.
 func (c *Config) Set(key, value string) error {
 	switch key {
 	case "download_dir":

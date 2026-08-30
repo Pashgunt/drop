@@ -12,9 +12,6 @@ import (
 	"time"
 )
 
-// GenerateSelfSignedTLS создаёт свежий self-signed TLS-конфиг для QUIC.
-// Валидность сертификата — сутки; получатель отключает верификацию,
-// доверие обеспечивается mDNS-локальностью.
 func GenerateSelfSignedTLS() (*tls.Config, error) {
 	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
 	if err != nil {

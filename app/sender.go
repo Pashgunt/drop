@@ -176,7 +176,6 @@ func (s *Sender) List() []*ActiveSend {
 	return out
 }
 
-// Cancel останавливает активную раздачу по точному id или уникальному префиксу.
 func (s *Sender) Cancel(idOrPrefix string) (string, bool) {
 	s.mu.Lock()
 	if a, ok := s.active[idOrPrefix]; ok {

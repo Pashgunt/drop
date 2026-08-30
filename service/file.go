@@ -65,9 +65,6 @@ func (fs *FileService) DownloadDir() string {
 	return fs.downloadDir
 }
 
-// OpenSaveFile creates (or truncates) the destination file inside the
-// configured download dir and returns it. Caller is responsible for closing.
-// name is treated as a relative path — parent dirs are created as needed.
 func (fs *FileService) OpenSaveFile(name string) (*os.File, error) {
 	if err := os.MkdirAll(fs.downloadDir, 0o755); err != nil {
 		return nil, fmt.Errorf("create download dir: %w", err)
@@ -86,7 +83,6 @@ func (fs *FileService) OpenSaveFile(name string) (*os.File, error) {
 	return f, nil
 }
 
-// Save streams the reader into a file in the download dir.
 func (fs *FileService) Save(name string, r io.Reader) error {
 	out, err := fs.OpenSaveFile(name)
 	if err != nil {
@@ -100,8 +96,6 @@ func (fs *FileService) Save(name string, r io.Reader) error {
 	return nil
 }
 
-// WriteDirArchive walks dir and writes a tar stream compressed with LZ4 to w.
-// The archive is streamed — memory stays flat regardless of directory size.
 func (fs *FileService) WriteDirArchive(dir string, w io.Writer) error {
 	lz4w := lz4.NewWriter(w)
 	tw := tar.NewWriter(lz4w)
@@ -156,8 +150,6 @@ func (fs *FileService) WriteDirArchive(dir string, w io.Writer) error {
 	return lz4w.Close()
 }
 
-// ExtractDirArchive reads an LZ4-compressed tar stream and extracts it into
-// downloadDir/name. Refuses paths that escape the destination directory.
 func (fs *FileService) ExtractDirArchive(name string, r io.Reader) error {
 	if err := os.MkdirAll(fs.downloadDir, 0o755); err != nil {
 		return fmt.Errorf("create download dir: %w", err)
@@ -216,7 +208,6 @@ func (fs *FileService) ExtractDirArchive(name string, r io.Reader) error {
 				return err
 			}
 		default:
-			// symlinks, devices, etc. — пропускаем ради безопасности
 		}
 	}
 }

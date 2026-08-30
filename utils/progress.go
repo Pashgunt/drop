@@ -9,9 +9,6 @@ import (
 
 const progressInterval = 2 * time.Second
 
-// Progress тик за тиком печатает объём переданных байт, скорость и
-// (если известен total) процент + ETA. Потокобезопасен: Add можно
-// звать из параллельных Range-качалок.
 type Progress struct {
 	label  string
 	total  int64
@@ -21,7 +18,6 @@ type Progress struct {
 	doneCh chan struct{}
 }
 
-// NewProgress: total < 0 если размер заранее неизвестен (папка).
 func NewProgress(label string, total int64) *Progress {
 	return &Progress{
 		label:  label,
@@ -63,7 +59,6 @@ func (p *Progress) Stop() {
 	p.print(true)
 }
 
-// Reader оборачивает r, инкрементируя счётчик по мере чтения.
 func (p *Progress) Reader(r io.Reader) io.Reader {
 	return &progressReader{r: r, add: p.Add}
 }

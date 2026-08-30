@@ -21,9 +21,6 @@ func (p *Peer) WaitAll() {
 	p.wgActivePeers.Wait()
 }
 
-// Started returns a channel closed on the first successful Add.
-// Useful for waiting until at least one peer engages before treating
-// WaitAll as "everyone finished".
 func (p *Peer) Started() <-chan struct{} {
 	return p.started
 }

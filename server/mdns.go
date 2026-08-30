@@ -14,9 +14,6 @@ type MDNS struct {
 	server *mdns.Server
 }
 
-// NewMDNS registers a service instance. deviceName becomes the
-// human-visible part of the mDNS instance name; a unix-nano suffix
-// makes it unique per Send.
 func NewMDNS(listener *Listener, deviceName string, payload []string) (*MDNS, error) {
 	instance := deviceName + "-" + strconv.FormatInt(time.Now().UnixNano(), 10)
 

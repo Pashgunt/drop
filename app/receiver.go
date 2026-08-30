@@ -131,7 +131,6 @@ func (r *Receiver) handleTransfer(entry *mdns.ServiceEntry) {
 			} else {
 				fmt.Printf("[%s] ошибка: %v\n", offer.ID, err)
 			}
-			// Отправитель ждёт Done — шлём даже при отмене, чтобы не висел.
 			if err := r.client.DoWithRetry(r.ctx, entry, r.client.Done, utils.RetryCount); err != nil {
 				fmt.Println(err)
 			}
@@ -162,8 +161,6 @@ func (r *Receiver) downloadFile(ctx context.Context, entry *mdns.ServiceEntry, s
 	prog.Start()
 	defer prog.Stop()
 
-	// Один QUIC-стрим на файл: мультиплексирование и flow-control делает
-	// сам транспорт, множественные Range-запросы только добавляли оверхед.
 	var body io.ReadCloser
 	err := r.client.DoWithRetry(ctx, entry, func(e *mdns.ServiceEntry) error {
 		b, err := r.client.Download(ctx, e, sessionID, item.ItemID)
@@ -182,7 +179,6 @@ func (r *Receiver) downloadFile(ctx context.Context, entry *mdns.ServiceEntry, s
 }
 
 func (r *Receiver) downloadDir(ctx context.Context, entry *mdns.ServiceEntry, sessionID, offerID string, item *dto.ShareItem) error {
-	// total неизвестен: считаем сжатые байты (lz4-поток).
 	prog := utils.NewProgress(fmt.Sprintf("[%s] %s", offerID, item.Name), -1)
 	prog.Start()
 	defer prog.Stop()
@@ -196,8 +192,6 @@ func (r *Receiver) downloadDir(ctx context.Context, entry *mdns.ServiceEntry, se
 	return r.fileService.ExtractDirArchive(item.Name, prog.Reader(body))
 }
 
-// senderName пробует достать человеческое имя из mDNS instance name.
-// Формат: <deviceName>-<unixnano>, отрезаем последний '-<суффикс>'.
 func senderName(entry *mdns.ServiceEntry) string {
 	name := entry.Name
 	if i := strings.Index(name, "."); i > 0 {

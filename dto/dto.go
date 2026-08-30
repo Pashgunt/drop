@@ -26,8 +26,6 @@ type PeerRequest struct {
 	Name string `json:"name"`
 }
 
-// SessionSummary — то, что лежит в TXT-записи mDNS. Держим компактно,
-// весь список items ресивер получает отдельным HTTP-запросом.
 type SessionSummary struct {
 	SessionID string `json:"session_id"`
 	Name      string `json:"name"`

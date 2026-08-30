@@ -6,6 +6,7 @@ import (
 	"ldrop/dto"
 	"strings"
 	"sync"
+	"sync/atomic"
 
 	"github.com/hashicorp/mdns"
 )
@@ -16,25 +17,23 @@ type ActiveTransfer struct {
 	cancel  context.CancelFunc
 }
 
-// Offer — раздача, ожидающая явного accept/reject от пользователя.
 type Offer struct {
 	ID       string
 	Session  *dto.ShareSession
 	Entry    *mdns.ServiceEntry
 	From     string
+	decided  atomic.Bool
 	decision chan bool
 }
 
 func (o *Offer) Decide(accept bool) bool {
-	select {
-	case o.decision <- accept:
-		return true
-	default:
+	if !o.decided.CompareAndSwap(false, true) {
 		return false
 	}
+	o.decision <- accept
+	return true
 }
 
-// Wait блокирует пока Decide не вызовут (или ctx не завершится).
 func (o *Offer) Wait(ctx context.Context) (bool, error) {
 	select {
 	case ok := <-o.decision:
@@ -82,7 +81,6 @@ func (m *OfferManager) ActiveList() []*ActiveTransfer {
 	return out
 }
 
-// CancelActive рвёт контекст активной передачи по точному id или уникальному префиксу.
 func (m *OfferManager) CancelActive(idOrPrefix string) (string, bool) {
 	m.activeMu.Lock()
 	if a, ok := m.active[idOrPrefix]; ok {
@@ -157,8 +155,6 @@ func (m *OfferManager) List() []*Offer {
 	return out
 }
 
-// Find возвращает offer по точному ID или уникальному префиксу.
-// Возвращает (nil, false) если не найдено или префикс неоднозначен.
 func (m *OfferManager) Find(id string) (*Offer, bool) {
 	m.mu.Lock()
 	defer m.mu.Unlock()

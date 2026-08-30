@@ -123,7 +123,6 @@ func (h *HTTP) DoWithRetry(ctx context.Context, entry *mdns.ServiceEntry, callba
 	return err
 }
 
-// Manifest fetches the full session (with all items) from the sender.
 func (h *HTTP) Manifest(ctx context.Context, entry *mdns.ServiceEntry, sessionID string) (*dto.ShareSession, error) {
 	preparedUrl, err := h.buildURL(entry, "/manifest", map[string]string{"session_id": sessionID})
 	if err != nil {
@@ -152,7 +151,6 @@ func (h *HTTP) Manifest(ctx context.Context, entry *mdns.ServiceEntry, sessionID
 	return session, nil
 }
 
-// Download streams the file body. Caller must close the reader.
 func (h *HTTP) Download(ctx context.Context, entry *mdns.ServiceEntry, sessionID, itemID string) (io.ReadCloser, error) {
 	preparedUrl, err := h.buildURL(entry, "/download", map[string]string{
 		"session_id": sessionID,
@@ -180,8 +178,6 @@ func (h *HTTP) Download(ctx context.Context, entry *mdns.ServiceEntry, sessionID
 	return resp.Body, nil
 }
 
-// DownloadArchive streams the LZ4-compressed tar for a directory item.
-// Caller must close the reader.
 func (h *HTTP) DownloadArchive(ctx context.Context, entry *mdns.ServiceEntry, sessionID, itemID string) (io.ReadCloser, error) {
 	preparedUrl, err := h.buildURL(entry, "/archive", map[string]string{
 		"session_id": sessionID,
@@ -208,4 +204,3 @@ func (h *HTTP) DownloadArchive(ctx context.Context, entry *mdns.ServiceEntry, se
 
 	return resp.Body, nil
 }
-
