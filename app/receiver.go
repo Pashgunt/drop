@@ -3,12 +3,11 @@ package app
 import (
 	"context"
 	"fmt"
+	"io"
 	"ldrop/client"
 	"ldrop/dto"
 	"ldrop/service"
 	"ldrop/utils"
-	"os"
-	"path/filepath"
 	"strconv"
 	"time"
 
@@ -58,67 +57,11 @@ func (r *Receiver) Listen() {
 
 	go func() {
 		for entry := range newTransferCh {
-			go func(entry *mdns.ServiceEntry) {
-				const retryCount = 3
-
-				if err := r.client.DoWithRetry(r.ctx, entry, r.client.Ack, retryCount); err != nil {
-					fmt.Println(err)
-					return
-				}
-
-				shareFile, err := dto.NewShareFileDtoFromEntry(entry.Info)
-				if err != nil {
-					fmt.Println(err)
-					return
-				}
-
-				if shareFile.FileSize > 50*1<<20 {
-					chRange := make(chan dto.FileRangeChunk, 100)
-					r.client.DownloadRange(entry, shareFile, chRange)
-
-					savePath := filepath.Join("./download", filepath.Base(shareFile.FileName))
-					if err := os.MkdirAll(filepath.Dir(savePath), 0o755); err != nil {
-						fmt.Println(err)
-						return
-					}
-					outFile, err := os.OpenFile(savePath, os.O_CREATE|os.O_TRUNC|os.O_WRONLY, 0o644)
-
-					if err != nil {
-						fmt.Println(err)
-						return
-					}
-
-					for chunk := range chRange {
-						if _, err := outFile.WriteAt(chunk.Content, chunk.Start); err != nil {
-							fmt.Println(err)
-						}
-					}
-
-					_ = outFile.Close()
-				} else {
-					content, fileName, err := r.client.DownloadWithRetry(r.ctx, entry, shareFile, retryCount)
-
-					if err != nil {
-						fmt.Println(err)
-
-						return
-					}
-
-					if err := r.fileService.Save(fileName, content); err != nil {
-						fmt.Println(err)
-						return
-					}
-				}
-
-				if err := r.client.DoWithRetry(r.ctx, entry, r.client.Done, retryCount); err != nil {
-					fmt.Println(err)
-					return
-				}
-			}(entry)
+			go r.handleTransfer(entry)
 		}
 	}()
 
-	ticker := time.NewTicker(5 * time.Second)
+	ticker := time.NewTicker(utils.QueryInterval)
 	defer ticker.Stop()
 
 	mDNSClient := client.NewMDNS(rawCh)
@@ -131,6 +74,57 @@ func (r *Receiver) Listen() {
 			mDNSClient.Query(r.ctx)
 		}
 	}
+}
+
+func (r *Receiver) handleTransfer(entry *mdns.ServiceEntry) {
+	if err := r.client.DoWithRetry(r.ctx, entry, r.client.Ack, utils.RetryCount); err != nil {
+		fmt.Println(err)
+		return
+	}
+
+	shareFile, err := dto.NewShareFileDtoFromEntry(entry.Info)
+	if err != nil {
+		fmt.Println(err)
+		return
+	}
+
+	if err := r.download(shareFile, entry); err != nil {
+		fmt.Println(err)
+		return
+	}
+
+	if err := r.client.DoWithRetry(r.ctx, entry, r.client.Done, utils.RetryCount); err != nil {
+		fmt.Println(err)
+		return
+	}
+}
+
+func (r *Receiver) download(shareFile *dto.ShareFileDto, entry *mdns.ServiceEntry) error {
+	if shareFile.FileSize > utils.RangeThreshold {
+		out, err := r.fileService.OpenSaveFile(shareFile.FileName)
+		if err != nil {
+			return err
+		}
+		defer func() { _ = out.Close() }()
+
+		return r.client.DownloadRange(r.ctx, entry, shareFile, out)
+	}
+
+	var body io.ReadCloser
+	err := r.client.DoWithRetry(r.ctx, entry, func(e *mdns.ServiceEntry) error {
+		b, err := r.client.Download(r.ctx, e, shareFile)
+		if err != nil {
+			return err
+		}
+		body = b
+		return nil
+	}, utils.RetryCount)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = body.Close() }()
+
+	return r.fileService.Save(shareFile.FileName, body)
 }
 
 func (r *Receiver) Close() {

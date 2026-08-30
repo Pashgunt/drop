@@ -34,7 +34,7 @@ func NewSender(
 }
 
 func (s *Sender) Send(ctx context.Context, file *dto.ShareFileDto) error {
-	deadlineCtx, deadlineCancel := context.WithTimeout(ctx, 5*time.Minute)
+	deadlineCtx, deadlineCancel := context.WithTimeout(ctx, utils.SenderTimeout)
 
 	listener, err := server.NewListener()
 	if err != nil {
@@ -67,8 +67,23 @@ func (s *Sender) Send(ctx context.Context, file *dto.ShareFileDto) error {
 
 	s.fileService.Share(file)
 
+	// Готово, когда после первого пира счётчик активных вернулся в 0.
+	allDoneCh := make(chan struct{})
 	go func() {
-		<-deadlineCtx.Done()
+		select {
+		case <-s.peer.Started():
+		case <-deadlineCtx.Done():
+			return
+		}
+		s.peer.WaitAll()
+		close(allDoneCh)
+	}()
+
+	go func() {
+		select {
+		case <-deadlineCtx.Done():
+		case <-allDoneCh:
+		}
 		_ = mDNSServer.Shutdown()
 		s.peer.WaitAll()
 		s.fileService.Remove(file.FileID)
@@ -76,6 +91,7 @@ func (s *Sender) Send(ctx context.Context, file *dto.ShareFileDto) error {
 		defer shutdownCancel()
 		_ = httpServer.Close(shutdownCtx)
 		_ = listener.Shutdown()
+		deadlineCancel()
 	}()
 
 	return nil

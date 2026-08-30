@@ -1,16 +1,14 @@
 package service
 
 import (
-	"bytes"
 	"fmt"
 	"io"
 	"ldrop/dto"
+	"ldrop/utils"
 	"os"
 	"path/filepath"
 	"sync"
 )
-
-const downloadDir = "./download"
 
 type FileService struct {
 	mu     sync.RWMutex
@@ -23,24 +21,34 @@ func NewFileService() *FileService {
 	}
 }
 
-func (fs *FileService) Save(fileName string, content []byte) error {
-	if err := os.MkdirAll(downloadDir, 0o755); err != nil {
-		return fmt.Errorf("create download dir: %w", err)
+// OpenSaveFile creates (or truncates) the destination file inside the
+// download dir and returns it. Caller is responsible for closing.
+func (fs *FileService) OpenSaveFile(fileName string) (*os.File, error) {
+	if err := os.MkdirAll(utils.DownloadDir, 0o755); err != nil {
+		return nil, fmt.Errorf("create download dir: %w", err)
 	}
 
-	savePath := filepath.Join(downloadDir, filepath.Base(fileName))
-	outFile, err := os.OpenFile(savePath, os.O_CREATE|os.O_TRUNC|os.O_WRONLY, 0o644)
+	savePath := filepath.Join(utils.DownloadDir, filepath.Base(fileName))
 
+	f, err := os.OpenFile(savePath, os.O_CREATE|os.O_TRUNC|os.O_WRONLY, 0o644)
 	if err != nil {
-		return fmt.Errorf("open file: %w", err)
+		return nil, fmt.Errorf("open file: %w", err)
 	}
 
-	defer func() { _ = outFile.Close() }()
+	return f, nil
+}
 
-	if _, err := io.Copy(outFile, bytes.NewReader(content)); err != nil {
+// Save streams the reader into a file in the download dir.
+func (fs *FileService) Save(fileName string, r io.Reader) error {
+	out, err := fs.OpenSaveFile(fileName)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = out.Close() }()
+
+	if _, err := io.Copy(out, r); err != nil {
 		return fmt.Errorf("save file: %w", err)
 	}
-
 	return nil
 }
 
