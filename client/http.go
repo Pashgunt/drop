@@ -151,7 +151,9 @@ func (h *HTTP) Manifest(ctx context.Context, entry *mdns.ServiceEntry, sessionID
 	return session, nil
 }
 
-func (h *HTTP) Download(ctx context.Context, entry *mdns.ServiceEntry, sessionID, itemID string) (io.ReadCloser, error) {
+// Download streams the file body. Если startAt > 0 — отправляет
+// Range: bytes=<startAt>- для возобновления. Caller must close.
+func (h *HTTP) Download(ctx context.Context, entry *mdns.ServiceEntry, sessionID, itemID string, startAt int64) (io.ReadCloser, error) {
 	preparedUrl, err := h.buildURL(entry, "/download", map[string]string{
 		"session_id": sessionID,
 		"item_id":    itemID,
@@ -164,15 +166,22 @@ func (h *HTTP) Download(ctx context.Context, entry *mdns.ServiceEntry, sessionID
 	if err != nil {
 		return nil, fmt.Errorf("new request: %w", err)
 	}
+	if startAt > 0 {
+		req.Header.Set("Range", fmt.Sprintf("bytes=%d-", startAt))
+	}
 
 	resp, err := h.client.Do(req)
 	if err != nil {
 		return nil, fmt.Errorf("request failed: %w", err)
 	}
 
-	if resp.StatusCode != http.StatusOK {
+	if resp.StatusCode != http.StatusOK && resp.StatusCode != http.StatusPartialContent {
 		_ = resp.Body.Close()
 		return nil, fmt.Errorf("unexpected status code: %d", resp.StatusCode)
+	}
+	if startAt > 0 && resp.StatusCode != http.StatusPartialContent {
+		_ = resp.Body.Close()
+		return nil, fmt.Errorf("resume: server ignored Range")
 	}
 
 	return resp.Body, nil

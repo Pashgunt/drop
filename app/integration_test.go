@@ -93,7 +93,7 @@ func TestIntegration_TransferOverQUIC(t *testing.T) {
 		t.Fatalf("Manifest returned %+v", got)
 	}
 
-	body, err := c.Download(ctx, entry, sess.SessionID, "file-i")
+	body, err := c.Download(ctx, entry, sess.SessionID, "file-i", 0)
 	if err != nil {
 		t.Fatalf("Download: %v", err)
 	}

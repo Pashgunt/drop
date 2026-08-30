@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"hash"
@@ -191,9 +192,55 @@ func (r *Receiver) downloadFile(ctx context.Context, entry *mdns.ServiceEntry, s
 	prog.Start()
 	defer prog.Stop()
 
+	// .part staging + resume:
+	// - <name>.part — недокачанный файл.
+	// - <name>.part.meta — sha256+size источника; если совпадают,
+	//   продолжаем с текущего размера .part через Range.
+	finalPath := filepath.Join(r.fileService.DownloadDir(), filepath.Clean(item.Name))
+	if err := os.MkdirAll(filepath.Dir(finalPath), 0o755); err != nil {
+		return fmt.Errorf("create parent dir: %w", err)
+	}
+	partPath := finalPath + ".part"
+	metaPath := finalPath + ".part.meta"
+
+	startAt := resumeOffset(partPath, metaPath, item)
+	if startAt == 0 {
+		_ = os.Remove(partPath)
+		if err := writePartMeta(metaPath, item); err != nil {
+			return fmt.Errorf("write meta: %w", err)
+		}
+	} else {
+		slog.Info("возобновление", "item", item.Name, "from", startAt, "total", item.Size)
+	}
+
+	// Открываем .part на дозапись. O_APPEND гарантирует, что каждая
+	// Write идёт в конец, даже если параллельно кто-то дописывает.
+	out, err := os.OpenFile(partPath, os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o644)
+	if err != nil {
+		return fmt.Errorf("open part: %w", err)
+	}
+	closed := false
+	defer func() {
+		if !closed {
+			_ = out.Close()
+		}
+	}()
+
+	// Hasher нужен для e2e sha256. При resume — засеиваем содержимым .part.
+	var hasher hash.Hash
+	if item.Sha256 != "" {
+		hasher = sha256.New()
+		if startAt > 0 {
+			if err := seedHasher(hasher, partPath, startAt); err != nil {
+				return fmt.Errorf("seed hasher: %w", err)
+			}
+		}
+	}
+	prog.Add(startAt)
+
 	var body io.ReadCloser
-	err := r.client.DoWithRetry(ctx, entry, func(e *mdns.ServiceEntry) error {
-		b, err := r.client.Download(ctx, e, sessionID, item.ItemID)
+	err = r.client.DoWithRetry(ctx, entry, func(e *mdns.ServiceEntry) error {
+		b, err := r.client.Download(ctx, e, sessionID, item.ItemID, startAt)
 		if err != nil {
 			return err
 		}
@@ -205,27 +252,85 @@ func (r *Receiver) downloadFile(ctx context.Context, entry *mdns.ServiceEntry, s
 	}
 	defer func() { _ = body.Close() }()
 
-	var hasher hash.Hash
 	src := prog.Reader(body)
-	if item.Sha256 != "" {
-		hasher = sha256.New()
+	if hasher != nil {
 		src = io.TeeReader(src, hasher)
 	}
-
-	if err := r.fileService.Save(item.Name, src); err != nil {
-		return err
+	if _, err := io.Copy(out, src); err != nil {
+		return fmt.Errorf("write part: %w", err)
 	}
+	if err := out.Close(); err != nil {
+		return fmt.Errorf("close part: %w", err)
+	}
+	closed = true
 
 	if hasher != nil {
 		got := hex.EncodeToString(hasher.Sum(nil))
 		if got != item.Sha256 {
-			path := filepath.Join(r.fileService.DownloadDir(), item.Name)
-			_ = os.Remove(path)
+			_ = os.Remove(partPath)
+			_ = os.Remove(metaPath)
 			return fmt.Errorf("sha256 mismatch: got %s, want %s", got, item.Sha256)
 		}
-		slog.Debug("checksum ok", "item", item.Name)
 	}
+
+	if err := os.Rename(partPath, finalPath); err != nil {
+		return fmt.Errorf("rename: %w", err)
+	}
+	_ = os.Remove(metaPath)
+	slog.Debug("saved", "item", item.Name)
 	return nil
+}
+
+type partMeta struct {
+	Sha256 string `json:"sha256"`
+	Size   int64  `json:"size"`
+}
+
+// resumeOffset возвращает offset для Range-запроса. 0 = начинать с нуля.
+func resumeOffset(partPath, metaPath string, item *dto.ShareItem) int64 {
+	if item.Sha256 == "" {
+		return 0 // без хеша не рискуем — начинаем сначала
+	}
+	metaRaw, err := os.ReadFile(metaPath)
+	if err != nil {
+		return 0
+	}
+	m := &partMeta{}
+	if err := json.Unmarshal(metaRaw, m); err != nil {
+		return 0
+	}
+	if m.Sha256 != item.Sha256 || m.Size != item.Size {
+		return 0
+	}
+	info, err := os.Stat(partPath)
+	if err != nil {
+		return 0
+	}
+	if info.Size() >= item.Size {
+		return 0
+	}
+	return info.Size()
+}
+
+func writePartMeta(metaPath string, item *dto.ShareItem) error {
+	if item.Sha256 == "" {
+		return nil
+	}
+	b, err := json.Marshal(&partMeta{Sha256: item.Sha256, Size: item.Size})
+	if err != nil {
+		return err
+	}
+	return os.WriteFile(metaPath, b, 0o644)
+}
+
+func seedHasher(h hash.Hash, partPath string, upTo int64) error {
+	f, err := os.Open(partPath)
+	if err != nil {
+		return err
+	}
+	defer f.Close()
+	_, err = io.CopyN(h, f, upTo)
+	return err
 }
 
 func (r *Receiver) downloadDir(ctx context.Context, entry *mdns.ServiceEntry, sessionID, offerID string, item *dto.ShareItem) error {
