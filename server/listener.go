@@ -12,7 +12,10 @@ type Listener struct {
 	tls  *tls.Config
 }
 
-func NewListener(port int) (*Listener, error) {
+// NewListener bindит UDP-сокет на порт. port=0 — свободный.
+// tlsConf — обязателен (стабильная identity устройства). Если nil,
+// генерируется одноразовый self-signed (для тестов и совместимости).
+func NewListener(port int, tlsConf *tls.Config) (*Listener, error) {
 	addr, err := net.ResolveUDPAddr("udp", fmt.Sprintf(":%d", port))
 	if err != nil {
 		return nil, err
@@ -24,10 +27,12 @@ func NewListener(port int) (*Listener, error) {
 	_ = conn.SetReadBuffer(utils.UDPBufferSize)
 	_ = conn.SetWriteBuffer(utils.UDPBufferSize)
 
-	tlsConf, err := utils.GenerateSelfSignedTLS()
-	if err != nil {
-		_ = conn.Close()
-		return nil, err
+	if tlsConf == nil {
+		tlsConf, err = utils.GenerateSelfSignedTLS()
+		if err != nil {
+			_ = conn.Close()
+			return nil, err
+		}
 	}
 	return &Listener{conn: conn, tls: tlsConf}, nil
 }

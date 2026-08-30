@@ -20,12 +20,14 @@ type ActiveTransfer struct {
 }
 
 type Offer struct {
-	ID       string
-	Session  *dto.ShareSession
-	Entry    *mdns.ServiceEntry
-	From     string
-	decided  atomic.Bool
-	decision chan bool
+	ID          string
+	Session     *dto.ShareSession
+	Entry       *mdns.ServiceEntry
+	From        string
+	Fingerprint string // hex sha256 удалённого cert
+	TrustStatus string // "" (new) | "known" | "changed"
+	decided     atomic.Bool
+	decision    chan bool
 }
 
 func (o *Offer) Decide(accept bool) bool {
@@ -117,7 +119,7 @@ func (m *OfferManager) CancelActive(idOrPrefix string) (string, bool) {
 	return match.ID, true
 }
 
-func (m *OfferManager) Add(session *dto.ShareSession, entry *mdns.ServiceEntry, from string) *Offer {
+func (m *OfferManager) Add(session *dto.ShareSession, entry *mdns.ServiceEntry, from, fingerprint, trust string) *Offer {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 
@@ -131,11 +133,13 @@ func (m *OfferManager) Add(session *dto.ShareSession, entry *mdns.ServiceEntry, 
 	}
 
 	o := &Offer{
-		ID:       id,
-		Session:  session,
-		Entry:    entry,
-		From:     from,
-		decision: make(chan bool, 1),
+		ID:          id,
+		Session:     session,
+		Entry:       entry,
+		From:        from,
+		Fingerprint: fingerprint,
+		TrustStatus: trust,
+		decision:    make(chan bool, 1),
 	}
 	m.offers[id] = o
 	m.order = append(m.order, id)

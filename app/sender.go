@@ -2,6 +2,7 @@ package app
 
 import (
 	"context"
+	"crypto/tls"
 	"encoding/json"
 	"fmt"
 	"ldrop/config"
@@ -28,6 +29,7 @@ type Sender struct {
 	fileHandler *handler.FileHandler
 	fileService *service.FileService
 	cfg         *config.Config
+	tlsConf     *tls.Config
 
 	mu     sync.Mutex
 	active map[string]*ActiveSend
@@ -37,11 +39,13 @@ func NewSender(
 	fileHandler *handler.FileHandler,
 	fileService *service.FileService,
 	cfg *config.Config,
+	tlsConf *tls.Config,
 ) *Sender {
 	return &Sender{
 		fileHandler: fileHandler,
 		fileService: fileService,
 		cfg:         cfg,
+		tlsConf:     tlsConf,
 		active:      make(map[string]*ActiveSend),
 	}
 }
@@ -49,7 +53,7 @@ func NewSender(
 func (s *Sender) Send(ctx context.Context, session *dto.ShareSession) (string, error) {
 	sendCtx, sendCancel := context.WithTimeout(ctx, utils.SenderTimeout)
 
-	listener, err := server.NewListener(s.cfg.Port)
+	listener, err := server.NewListener(s.cfg.Port, s.tlsConf)
 	if err != nil {
 		sendCancel()
 		return "", fmt.Errorf("listen: %w", err)

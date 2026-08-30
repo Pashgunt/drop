@@ -2,6 +2,8 @@ package utils
 
 import (
 	"crypto/x509"
+	"os"
+	"path/filepath"
 	"testing"
 	"time"
 )
@@ -43,5 +45,41 @@ func TestGenerateSelfSignedTLS(t *testing.T) {
 	p2, _ := x509.ParseCertificate(cfg2.Certificates[0].Certificate[0])
 	if p1.SerialNumber.Cmp(p2.SerialNumber) == 0 {
 		t.Error("expected different serial numbers between calls")
+	}
+}
+
+func TestLoadOrCreateTLS_GenerateThenReuse(t *testing.T) {
+	dir := t.TempDir()
+	certPath := filepath.Join(dir, "cert.pem")
+	keyPath := filepath.Join(dir, "key.pem")
+
+	// Первый вызов — генерирует.
+	cfg1, err := LoadOrCreateTLS(certPath, keyPath)
+	if err != nil {
+		t.Fatalf("first: %v", err)
+	}
+	if _, err := os.Stat(certPath); err != nil {
+		t.Errorf("cert not persisted: %v", err)
+	}
+	if _, err := os.Stat(keyPath); err != nil {
+		t.Errorf("key not persisted: %v", err)
+	}
+
+	// Второй вызов — грузит те же байты.
+	cfg2, err := LoadOrCreateTLS(certPath, keyPath)
+	if err != nil {
+		t.Fatalf("second: %v", err)
+	}
+
+	fp1 := Fingerprint(cfg1.Certificates[0].Certificate[0])
+	fp2 := Fingerprint(cfg2.Certificates[0].Certificate[0])
+	if fp1 != fp2 {
+		t.Errorf("fingerprint mismatch: %s != %s", fp1, fp2)
+	}
+
+	// NotAfter должен быть далёк (10 лет).
+	parsed, _ := x509.ParseCertificate(cfg1.Certificates[0].Certificate[0])
+	if parsed.NotAfter.Before(time.Now().Add(9 * 365 * 24 * time.Hour)) {
+		t.Errorf("cert too short-lived: %v", parsed.NotAfter)
 	}
 }

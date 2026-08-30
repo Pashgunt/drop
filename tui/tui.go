@@ -380,7 +380,8 @@ func (m Model) renderOffers(h int) string {
 		if i == m.cursors[paneOffers] && m.focus == paneOffers {
 			cursor = "> "
 		}
-		line := fmt.Sprintf("%s[%s] %s: %s (%d items)", cursor, o.ID, o.From, o.Session.Name, len(o.Session.Items))
+		line := fmt.Sprintf("%s[%s] %s%s: %s (%d items)",
+			cursor, o.ID, o.From, trustBadge(o), o.Session.Name, len(o.Session.Items))
 		b.WriteString(pendingBar.Render(line) + "\n")
 	}
 	return m.paneStyle(paneOffers).Render(b.String())
@@ -531,4 +532,22 @@ func maxInt(a, b int) int {
 		return a
 	}
 	return b
+}
+
+func trustBadge(o *app.Offer) string {
+	short := o.Fingerprint
+	if len(short) > 8 {
+		short = short[:8]
+	}
+	switch o.TrustStatus {
+	case "known":
+		return " (known " + short + ")"
+	case "changed":
+		return " (!! CHANGED " + short + ")"
+	default:
+		if short != "" {
+			return " (NEW " + short + ")"
+		}
+	}
+	return ""
 }

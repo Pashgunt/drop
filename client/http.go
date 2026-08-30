@@ -3,7 +3,10 @@ package client
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
 	"crypto/tls"
+	"crypto/x509"
+	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -14,6 +17,7 @@ import (
 	"net/url"
 	"os"
 	"strconv"
+	"sync"
 	"time"
 
 	"github.com/hashicorp/mdns"
@@ -22,8 +26,10 @@ import (
 )
 
 type HTTP struct {
-	client   *http.Client
-	hostname string
+	client       *http.Client
+	hostname     string
+	fingerprints sync.Map // "ip:port" → hex sha256
+	qt           *quic.Transport
 }
 
 func NewHTTP(deviceName string) *HTTP {
@@ -31,22 +37,56 @@ func NewHTTP(deviceName string) *HTTP {
 		deviceName, _ = os.Hostname()
 	}
 
-	transport := &http3.Transport{
-		TLSClientConfig: &tls.Config{
-			InsecureSkipVerify: true,
-			NextProtos:         []string{"h3"},
-		},
-		QUICConfig: &quic.Config{
-			MaxStreamReceiveWindow:     utils.QUICStreamRecvWindow,
-			MaxConnectionReceiveWindow: utils.QUICConnRecvWindow,
-			KeepAlivePeriod:            utils.QUICKeepAlive,
-		},
+	h := &HTTP{hostname: deviceName}
+
+	baseTLS := &tls.Config{
+		InsecureSkipVerify: true,
+		NextProtos:         []string{"h3"},
+	}
+	qcfg := &quic.Config{
+		MaxStreamReceiveWindow:     utils.QUICStreamRecvWindow,
+		MaxConnectionReceiveWindow: utils.QUICConnRecvWindow,
+		KeepAlivePeriod:            utils.QUICKeepAlive,
 	}
 
-	return &HTTP{
-		client:   &http.Client{Transport: transport},
-		hostname: deviceName,
+	transport := &http3.Transport{
+		TLSClientConfig: baseTLS,
+		QUICConfig:      qcfg,
 	}
+
+	// Custom Dial даёт нам per-connection TLS с VerifyPeerCertificate,
+	// в котором мы знаем remote addr и можем сохранить fingerprint.
+	if udpConn, err := net.ListenUDP("udp", &net.UDPAddr{IP: net.IPv4zero, Port: 0}); err == nil {
+		h.qt = &quic.Transport{Conn: udpConn}
+		transport.Dial = func(ctx context.Context, addr string, tlsCfg *tls.Config, cfg *quic.Config) (*quic.Conn, error) {
+			raddr, err := net.ResolveUDPAddr("udp", addr)
+			if err != nil {
+				return nil, err
+			}
+			cloned := tlsCfg.Clone()
+			cloned.VerifyPeerCertificate = func(rawCerts [][]byte, _ [][]*x509.Certificate) error {
+				if len(rawCerts) > 0 {
+					sum := sha256.Sum256(rawCerts[0])
+					h.fingerprints.Store(addr, hex.EncodeToString(sum[:]))
+				}
+				return nil
+			}
+			return h.qt.Dial(ctx, raddr, cloned, cfg)
+		}
+	}
+
+	h.client = &http.Client{Transport: transport}
+	return h
+}
+
+// Fingerprint возвращает hex sha256 сертификата удалённого сервера,
+// перехваченный на TLS-handshake. Пустая строка — рукопожатия ещё не было.
+func (h *HTTP) Fingerprint(entry *mdns.ServiceEntry) string {
+	addr := net.JoinHostPort(entry.AddrV4.String(), strconv.Itoa(entry.Port))
+	if v, ok := h.fingerprints.Load(addr); ok {
+		return v.(string)
+	}
+	return ""
 }
 
 func (h *HTTP) buildURL(entry *mdns.ServiceEntry, path string, query map[string]string) (string, error) {

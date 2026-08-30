@@ -52,7 +52,7 @@ func TestIntegration_TransferOverQUIC(t *testing.T) {
 	fileH := handler.NewFileHandler(senderFS)
 	peerH := handler.NewPeerHandler(peer)
 
-	listener, err := server.NewListener(0)
+	listener, err := server.NewListener(0, nil)
 	if err != nil {
 		t.Fatal(err)
 	}

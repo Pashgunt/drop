@@ -30,6 +30,7 @@ type Receiver struct {
 	ctxCancelFunc context.CancelFunc
 	fileService   *service.FileService
 	offers        *OfferManager
+	known         *utils.KnownHosts
 	isSelf        func(sessionID string) bool
 }
 
@@ -38,6 +39,7 @@ func NewReceiver(
 	client *client.HTTP,
 	fileService *service.FileService,
 	offers *OfferManager,
+	known *utils.KnownHosts,
 	isSelf func(sessionID string) bool,
 ) *Receiver {
 	ctxReceiver, cancelReceiver := context.WithCancel(ctx)
@@ -53,6 +55,7 @@ func NewReceiver(
 		ctxCancelFunc: cancelReceiver,
 		fileService:   fileService,
 		offers:        offers,
+		known:         known,
 		isSelf:        isSelf,
 	}
 }
@@ -128,7 +131,14 @@ func (r *Receiver) handleTransfer(entry *mdns.ServiceEntry) {
 		return
 	}
 
-	offer := r.offers.Add(session, entry, senderName(entry))
+	// Fingerprint был захвачен в client.Ack на TLS-handshake.
+	fp := r.client.Fingerprint(entry)
+	from := senderName(entry)
+	trust := ""
+	if r.known != nil {
+		trust = r.known.Trust(from, fp)
+	}
+	offer := r.offers.Add(session, entry, from, fp, trust)
 	logOffer(offer)
 
 	accepted, err := offer.Wait(r.ctx)
@@ -143,6 +153,13 @@ func (r *Receiver) handleTransfer(entry *mdns.ServiceEntry) {
 			slog.Error("done failed", "err", err)
 		}
 		return
+	}
+
+	// TOFU: на accept сохраняем fingerprint (при новом или изменённом).
+	if r.known != nil && fp != "" && (trust == "" || trust == "changed") {
+		if err := r.known.Set(from, fp); err != nil {
+			slog.Warn("save known host", "err", err)
+		}
 	}
 
 	transferCtx, transferCancel := context.WithCancel(r.ctx)

@@ -90,6 +90,11 @@ func (c *Config) Path() string {
 	return c.path
 }
 
+// CertPath / KeyPath / KnownHostsPath — рядом с config.json.
+func (c *Config) CertPath() string       { return filepath.Join(filepath.Dir(c.path), "cert.pem") }
+func (c *Config) KeyPath() string        { return filepath.Join(filepath.Dir(c.path), "key.pem") }
+func (c *Config) KnownHostsPath() string { return filepath.Join(filepath.Dir(c.path), "known_hosts.json") }
+
 func (c *Config) ExpandDownloadDir() string {
 	return expandHome(c.DownloadDir)
 }

@@ -19,7 +19,7 @@ func makeSession(id string) *dto.ShareSession {
 
 func TestOfferManager_AddShortID(t *testing.T) {
 	m := NewOfferManager()
-	o := m.Add(makeSession("0123456789abcdef"), nil, "peer")
+	o := m.Add(makeSession("0123456789abcdef"), nil, "peer", "", "")
 	if o.ID != "01234567" {
 		t.Errorf("ID = %s, want 01234567 (first 8 hex)", o.ID)
 	}
@@ -27,8 +27,8 @@ func TestOfferManager_AddShortID(t *testing.T) {
 
 func TestOfferManager_AddCollision(t *testing.T) {
 	m := NewOfferManager()
-	m.Add(makeSession("aaaaaaaaXX"), nil, "")
-	o2 := m.Add(makeSession("aaaaaaaaYY"), nil, "")
+	m.Add(makeSession("aaaaaaaaXX"), nil, "", "", "")
+	o2 := m.Add(makeSession("aaaaaaaaYY"), nil, "", "", "")
 	if o2.ID != "aaaaaaaa-1" {
 		t.Errorf("expected suffix on collision, got %s", o2.ID)
 	}
@@ -36,14 +36,14 @@ func TestOfferManager_AddCollision(t *testing.T) {
 
 func TestOfferManager_FindByPrefix(t *testing.T) {
 	m := NewOfferManager()
-	o := m.Add(makeSession("abcdef1234567890"), nil, "")
+	o := m.Add(makeSession("abcdef1234567890"), nil, "", "", "")
 
 	got, ok := m.Find("abcd")
 	if !ok || got.ID != o.ID {
 		t.Fatalf("Find by prefix failed: %v ok=%v", got, ok)
 	}
 
-	m.Add(makeSession("abceXXXXXXXXXXXX"), nil, "")
+	m.Add(makeSession("abceXXXXXXXXXXXX"), nil, "", "", "")
 	if _, ok := m.Find("abc"); ok {
 		t.Error("ambiguous prefix should return false")
 	}
@@ -55,7 +55,7 @@ func TestOfferManager_FindByPrefix(t *testing.T) {
 
 func TestOfferManager_Remove(t *testing.T) {
 	m := NewOfferManager()
-	o := m.Add(makeSession("1111111122222222"), nil, "")
+	o := m.Add(makeSession("1111111122222222"), nil, "", "", "")
 	m.Remove(o.ID)
 	if _, ok := m.Find(o.ID); ok {
 		t.Error("offer still present after Remove")
@@ -67,7 +67,7 @@ func TestOfferManager_Remove(t *testing.T) {
 
 func TestOffer_DecideAndWait(t *testing.T) {
 	m := NewOfferManager()
-	o := m.Add(makeSession("ffffffff00000000"), nil, "")
+	o := m.Add(makeSession("ffffffff00000000"), nil, "", "", "")
 
 	go o.Decide(true)
 
@@ -85,7 +85,7 @@ func TestOffer_DecideAndWait(t *testing.T) {
 
 func TestOffer_WaitCtxCancel(t *testing.T) {
 	m := NewOfferManager()
-	o := m.Add(makeSession("ddddddddccccccccc"), nil, "")
+	o := m.Add(makeSession("ddddddddccccccccc"), nil, "", "", "")
 
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
