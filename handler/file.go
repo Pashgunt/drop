@@ -6,6 +6,7 @@ import (
 	"io"
 	"ldrop/dto"
 	"ldrop/service"
+	"log/slog"
 	"mime"
 	"net/http"
 	"os"
@@ -163,7 +164,7 @@ func (h *FileHandler) HandleArchive(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", "application/octet-stream")
 
 	if err := h.fileService.WriteDirArchive(item.Path, w); err != nil {
-		fmt.Println("archive stream:", err)
+		slog.Error("archive stream", "err", err)
 		return
 	}
 }

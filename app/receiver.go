@@ -9,6 +9,7 @@ import (
 	"ldrop/dto"
 	"ldrop/service"
 	"ldrop/utils"
+	"log/slog"
 	"strconv"
 	"strings"
 	"time"
@@ -56,14 +57,9 @@ func (r *Receiver) Listen() {
 
 	go func() {
 		for entry := range rawCh {
-			// hashicorp/mdns иногда прокидывает entries чужих сервисов
-			// (например, _asquic._udp от iOS-устройств). Фильтруем.
 			if !strings.Contains(entry.Name, utils.Service) {
 				continue
 			}
-
-			// mDNS multicast возвращает нам и собственные анонсы —
-			// игнорируем свои session_id, чтобы не показывать offer себе же.
 			summary, err := dto.NewSessionSummaryFromEntry(entry.Info)
 			if err != nil {
 				continue
@@ -80,7 +76,7 @@ func (r *Receiver) Listen() {
 
 			select {
 			case newTransferCh <- entry:
-				fmt.Printf("Новая раздача: %s\n", key)
+				slog.Info("новая раздача", "key", key)
 			case <-r.ctx.Done():
 				return
 			}
@@ -110,24 +106,24 @@ func (r *Receiver) Listen() {
 
 func (r *Receiver) handleTransfer(entry *mdns.ServiceEntry) {
 	if err := r.client.DoWithRetry(r.ctx, entry, r.client.Ack, utils.RetryCount); err != nil {
-		fmt.Println(err)
+		slog.Error("ack failed", "err", err)
 		return
 	}
 
 	summary, err := dto.NewSessionSummaryFromEntry(entry.Info)
 	if err != nil {
-		fmt.Println(err)
+		slog.Error("parse mDNS summary", "err", err)
 		return
 	}
 
 	session, err := r.client.Manifest(r.ctx, entry, summary.SessionID)
 	if err != nil {
-		fmt.Println(err)
+		slog.Error("manifest", "err", err)
 		return
 	}
 
 	offer := r.offers.Add(session, entry, senderName(entry))
-	printOffer(offer)
+	logOffer(offer)
 
 	accepted, err := offer.Wait(r.ctx)
 	r.offers.Remove(offer.ID)
@@ -136,9 +132,9 @@ func (r *Receiver) handleTransfer(entry *mdns.ServiceEntry) {
 	}
 
 	if !accepted {
-		fmt.Printf("[%s] отклонено\n", offer.ID)
+		slog.Info("отклонено", "id", offer.ID)
 		if err := r.client.DoWithRetry(r.ctx, entry, r.client.Done, utils.RetryCount); err != nil {
-			fmt.Println(err)
+			slog.Error("done failed", "err", err)
 		}
 		return
 	}
@@ -150,27 +146,27 @@ func (r *Receiver) handleTransfer(entry *mdns.ServiceEntry) {
 		transferCancel()
 	}()
 
-	fmt.Printf("[%s] скачиваю %s (%d элементов)\n", offer.ID, session.Name, len(session.Items))
+	slog.Info("скачиваю", "id", offer.ID, "name", session.Name, "items", len(session.Items))
 
 	for _, item := range session.Items {
 		if err := r.downloadItem(transferCtx, entry, session.SessionID, offer.ID, item); err != nil {
 			if errors.Is(err, context.Canceled) || errors.Is(transferCtx.Err(), context.Canceled) {
-				fmt.Printf("[%s] отменено\n", offer.ID)
+				slog.Info("отменено", "id", offer.ID)
 			} else {
-				fmt.Printf("[%s] ошибка: %v\n", offer.ID, err)
+				slog.Error("ошибка", "id", offer.ID, "err", err)
 			}
 			if err := r.client.DoWithRetry(r.ctx, entry, r.client.Done, utils.RetryCount); err != nil {
-				fmt.Println(err)
+				slog.Error("done failed", "err", err)
 			}
 			return
 		}
 	}
 
 	if err := r.client.DoWithRetry(r.ctx, entry, r.client.Done, utils.RetryCount); err != nil {
-		fmt.Println(err)
+		slog.Error("done failed", "err", err)
 		return
 	}
-	fmt.Printf("[%s] готово\n", offer.ID)
+	slog.Info("готово", "id", offer.ID)
 }
 
 func (r *Receiver) downloadItem(ctx context.Context, entry *mdns.ServiceEntry, sessionID, offerID string, item *dto.ShareItem) error {
@@ -236,17 +232,18 @@ func senderName(entry *mdns.ServiceEntry) string {
 	return name
 }
 
-func printOffer(o *Offer) {
-	fmt.Printf("\nПредложение [%s] от %s: %s (элементов: %d)\n",
-		o.ID, o.From, o.Session.Name, len(o.Session.Items))
+func logOffer(o *Offer) {
+	slog.Info("предложение",
+		"id", o.ID, "from", o.From, "name", o.Session.Name,
+		"items", len(o.Session.Items),
+	)
 	for _, it := range o.Session.Items {
 		if it.Type == dto.ItemDir {
-			fmt.Printf("  - %s (папка, lz4)\n", it.Name)
+			slog.Debug("  offer item", "name", it.Name, "type", "dir")
 		} else {
-			fmt.Printf("  - %s (%d байт)\n", it.Name, it.Size)
+			slog.Debug("  offer item", "name", it.Name, "size", it.Size)
 		}
 	}
-	fmt.Printf("подтвердить: accept %s   отклонить: reject %s\n", o.ID, o.ID)
 }
 
 func (r *Receiver) Close() {

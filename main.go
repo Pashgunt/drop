@@ -11,6 +11,7 @@ import (
 	"ldrop/dto"
 	"ldrop/tui"
 	"ldrop/utils"
+	"log/slog"
 	"os"
 	"os/exec"
 	"os/signal"
@@ -28,6 +29,7 @@ func main() {
 		deviceName  = flag.String("n", "", "override device name")
 		port        = flag.Int("p", -1, "override port (0 = random)")
 		replMode    = flag.Bool("repl", false, "use classic line-based REPL instead of TUI")
+		verbose     = flag.Bool("v", false, "verbose (debug) logging")
 	)
 	flag.Parse()
 
@@ -51,12 +53,20 @@ func main() {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 
+	level := slog.LevelInfo
+	if *verbose {
+		level = slog.LevelDebug
+	}
+
 	di := app.NewDI(ctx, cfg)
 
 	if !*replMode {
+		slog.SetDefault(slog.New(tui.NewLogHandler(tui.LogChan, level)))
 		runTUI(ctx, cancel, di, cfg, chSignal)
 		return
 	}
+
+	slog.SetDefault(slog.New(slog.NewTextHandler(os.Stderr, &slog.HandlerOptions{Level: level})))
 
 	commandChan := make(chan string)
 

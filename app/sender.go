@@ -10,6 +10,7 @@ import (
 	"ldrop/server"
 	"ldrop/service"
 	"ldrop/utils"
+	"log/slog"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -78,7 +79,7 @@ func (s *Sender) Send(ctx context.Context, session *dto.ShareSession) (string, e
 
 	go func() {
 		if err := httpServer.Start(listener); err != nil {
-			fmt.Println(err)
+			slog.Error("http3 server", "err", err)
 			sendCancel()
 		}
 	}()
