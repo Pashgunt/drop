@@ -143,7 +143,11 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			return m.updateNormal(msg)
 		}
 	}
-	return m, nil
+	// Не-Key/Tick/Log сообщения (readDirMsg от filepicker и т.п.)
+	// нужно прокинуть в picker, иначе он не получит список файлов.
+	var cmd tea.Cmd
+	m.picker, cmd = m.picker.Update(msg)
+	return m, cmd
 }
 
 func (m *Model) refresh() {
