@@ -9,6 +9,7 @@ import (
 	"os"
 	"os/signal"
 	"strings"
+	"sync"
 	"syscall"
 )
 
@@ -16,7 +17,9 @@ func main() {
 	chSignal := make(chan os.Signal, 1)
 	signal.Notify(chSignal, syscall.SIGINT, syscall.SIGTERM)
 	ctx, cancel := context.WithCancel(context.Background())
-	di := app.NewDI()
+	defer cancel()
+
+	di := app.NewDI(ctx)
 	commandChan := make(chan string)
 
 	go func() {
@@ -30,6 +33,8 @@ func main() {
 			}
 		}
 	}()
+
+	var startOnce sync.Once
 
 	go func() {
 		for {
@@ -48,18 +53,29 @@ func main() {
 
 				switch command {
 				case "start":
-					fmt.Println("Starting server...")
-					go di.Receiver.Listen()
-					fmt.Println("Server listen started.")
+					startOnce.Do(func() {
+						fmt.Println("Starting server...")
+						go di.Receiver.Listen()
+						fmt.Println("Server listen started.")
+					})
 				case "send":
-					fmt.Println("Sending...")
 					path := strings.TrimSpace(strings.TrimPrefix(trimmed, command))
 
 					if path == "" {
+						fmt.Println("send: path is required")
 						continue
 					}
 
-					di.Sender.Send(ctx, dto.NewShareFileDto(path))
+					file, err := dto.NewShareFileDto(path)
+					if err != nil {
+						fmt.Println(err)
+						continue
+					}
+
+					fmt.Println("Sending...")
+					if err := di.Sender.Send(ctx, file); err != nil {
+						fmt.Println(err)
+					}
 				}
 			}
 		}

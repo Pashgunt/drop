@@ -79,7 +79,7 @@ func (h *HTTP) Ack(entry *mdns.ServiceEntry) error {
 
 	defer func() { _ = resp.Body.Close() }()
 
-	if resp.StatusCode != http.StatusOK {
+	if resp.StatusCode != http.StatusCreated {
 		return fmt.Errorf("unexpected status code: %d", resp.StatusCode)
 	}
 
@@ -127,7 +127,7 @@ func (h *HTTP) Done(entry *mdns.ServiceEntry) error {
 
 	defer func() { _ = resp.Body.Close() }()
 
-	if resp.StatusCode != http.StatusOK {
+	if resp.StatusCode != http.StatusNoContent {
 		return fmt.Errorf("unexpected status code: %d", resp.StatusCode)
 	}
 
@@ -184,12 +184,12 @@ func (h *HTTP) DownloadWithRetry(ctx context.Context, entry *mdns.ServiceEntry, 
 func (h *HTTP) DownloadRange(entry *mdns.ServiceEntry, shareFile *dto.ShareFileDto, chRange chan<- dto.FileRangeChunk) {
 	preparedUrl, _ := h.buildURL(entry, "/download", shareFile)
 
-	const chunkSize = 5 * (1 << 20)
+	const chunkSize int64 = 5 * (1 << 20)
 	numChunks := (shareFile.FileSize + chunkSize - 1) / chunkSize
 
 	var wg sync.WaitGroup
 
-	for i := 0; i < numChunks; i++ {
+	for i := int64(0); i < numChunks; i++ {
 		start := i * chunkSize
 		end := start + chunkSize - 1
 
@@ -198,14 +198,25 @@ func (h *HTTP) DownloadRange(entry *mdns.ServiceEntry, shareFile *dto.ShareFileD
 		}
 
 		wg.Add(1)
-		go func(index, start, end int) {
+		go func(index, start, end int64) {
 			defer wg.Done()
 
-			req, _ := http.NewRequest("GET", preparedUrl, nil)
+			req, err := http.NewRequest(http.MethodGet, preparedUrl, nil)
+			if err != nil {
+				return
+			}
 			req.Header.Set("Range", fmt.Sprintf("bytes=%d-%d", start, end))
-			resp, _ := h.client.Do(req)
-			defer resp.Body.Close()
-			data, _ := io.ReadAll(resp.Body)
+
+			resp, err := h.client.Do(req)
+			if err != nil {
+				return
+			}
+			defer func() { _ = resp.Body.Close() }()
+
+			data, err := io.ReadAll(resp.Body)
+			if err != nil {
+				return
+			}
 
 			chRange <- dto.FileRangeChunk{
 				Start:   start,

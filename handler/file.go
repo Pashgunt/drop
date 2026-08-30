@@ -3,6 +3,7 @@ package handler
 import (
 	"fmt"
 	"io"
+	"ldrop/service"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -11,10 +12,11 @@ import (
 )
 
 type FileHandler struct {
+	fileService *service.FileService
 }
 
-func NewFileHandler() *FileHandler {
-	return &FileHandler{}
+func NewFileHandler(fileService *service.FileService) *FileHandler {
+	return &FileHandler{fileService: fileService}
 }
 
 func (h *FileHandler) HandleDownload(w http.ResponseWriter, r *http.Request) {
@@ -23,6 +25,11 @@ func (h *FileHandler) HandleDownload(w http.ResponseWriter, r *http.Request) {
 
 	if fileName == "" || filePath == "" {
 		http.Error(w, "File parameter is required", http.StatusBadRequest)
+		return
+	}
+
+	if !h.fileService.Contains(fileName) {
+		http.Error(w, "File didnt send", http.StatusBadRequest)
 		return
 	}
 

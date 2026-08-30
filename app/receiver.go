@@ -10,7 +10,6 @@ import (
 	"os"
 	"path/filepath"
 	"strconv"
-	"sync"
 	"time"
 
 	"github.com/hashicorp/mdns"
@@ -18,21 +17,21 @@ import (
 
 type Receiver struct {
 	client        *client.HTTP
-	peer          *utils.Peer
-	mu            sync.Mutex
+	dedup         *utils.Set
 	ctx           context.Context
 	ctxCancelFunc context.CancelFunc
 	fileService   *service.FileService
 }
 
-func NewReceiver(ctx context.Context, client *client.HTTP) *Receiver {
+func NewReceiver(ctx context.Context, client *client.HTTP, fileService *service.FileService) *Receiver {
 	ctxReceiver, cancelReceiver := context.WithCancel(ctx)
 
 	return &Receiver{
 		client:        client,
-		peer:          utils.NewPeer(),
+		dedup:         utils.NewSet(),
 		ctx:           ctxReceiver,
 		ctxCancelFunc: cancelReceiver,
+		fileService:   fileService,
 	}
 }
 
@@ -44,13 +43,13 @@ func (r *Receiver) Listen() {
 		for entry := range rawCh {
 			key := entry.Name + entry.Host + strconv.Itoa(entry.Port)
 
-			if result := r.peer.Add(key); !result {
+			if !r.dedup.Add(key) {
 				continue
 			}
 
 			select {
 			case newTransferCh <- entry:
-				fmt.Printf("Новая раздача: %s", key)
+				fmt.Printf("Новая раздача: %s\n", key)
 			case <-r.ctx.Done():
 				return
 			}
@@ -63,39 +62,56 @@ func (r *Receiver) Listen() {
 				const retryCount = 3
 
 				if err := r.client.DoWithRetry(r.ctx, entry, r.client.Ack, retryCount); err != nil {
+					fmt.Println(err)
 					return
 				}
 
-				shareFile := dto.NewShareFileDtoFromEntry(entry.Info)
+				shareFile, err := dto.NewShareFileDtoFromEntry(entry.Info)
+				if err != nil {
+					fmt.Println(err)
+					return
+				}
 
 				if shareFile.FileSize > 50*1<<20 {
 					chRange := make(chan dto.FileRangeChunk, 100)
 					r.client.DownloadRange(entry, shareFile, chRange)
 
-					savePath := filepath.Join("./download", shareFile.FileName)
-					outFile, err := os.OpenFile(savePath, os.O_CREATE|os.O_WRONLY, 0644)
+					savePath := filepath.Join("./download", filepath.Base(shareFile.FileName))
+					if err := os.MkdirAll(filepath.Dir(savePath), 0o755); err != nil {
+						fmt.Println(err)
+						return
+					}
+					outFile, err := os.OpenFile(savePath, os.O_CREATE|os.O_TRUNC|os.O_WRONLY, 0o644)
 
 					if err != nil {
-						fmt.Errorf("failed to open file: %w", err)
+						fmt.Println(err)
+						return
 					}
-
-					defer outFile.Close()
 
 					for chunk := range chRange {
-						_, err = outFile.WriteAt(chunk.Content, int64(chunk.Start))
-						if err != nil {
-							fmt.Errorf("failed to write chunk at offset %d: %w", chunk.Start, err)
+						if _, err := outFile.WriteAt(chunk.Content, chunk.Start); err != nil {
+							fmt.Println(err)
 						}
 					}
+
+					_ = outFile.Close()
 				} else {
 					content, fileName, err := r.client.DownloadWithRetry(r.ctx, entry, shareFile, retryCount)
 
-					if err == nil {
-						r.fileService.Save(fileName, content)
+					if err != nil {
+						fmt.Println(err)
+
+						return
+					}
+
+					if err := r.fileService.Save(fileName, content); err != nil {
+						fmt.Println(err)
+						return
 					}
 				}
 
 				if err := r.client.DoWithRetry(r.ctx, entry, r.client.Done, retryCount); err != nil {
+					fmt.Println(err)
 					return
 				}
 			}(entry)

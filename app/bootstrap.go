@@ -4,6 +4,7 @@ import (
 	"context"
 	"ldrop/client"
 	"ldrop/handler"
+	"ldrop/service"
 	"ldrop/utils"
 )
 
@@ -12,13 +13,14 @@ type DI struct {
 	Receiver *Receiver
 }
 
-func NewDI() *DI {
+func NewDI(ctx context.Context) *DI {
 	peerSender := utils.NewPeer()
+	fileService := service.NewFileService()
 	peerHandler := handler.NewPeerHandler(peerSender)
-	fileHandler := handler.NewFileHandler()
+	fileHandler := handler.NewFileHandler(fileService)
 
 	return &DI{
-		Sender:   NewSender(peerHandler, fileHandler, peerSender),
-		Receiver: NewReceiver(context.TODO(), client.NewHTTP()),
+		Sender:   NewSender(peerHandler, fileHandler, peerSender, fileService),
+		Receiver: NewReceiver(ctx, client.NewHTTP(), fileService),
 	}
 }
