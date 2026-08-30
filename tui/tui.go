@@ -75,8 +75,11 @@ func New(di *app.DI, cfg *config.Config, ctx context.Context) Model {
 
 	fp := filepicker.New()
 	fp.CurrentDirectory, _ = homeOrCwd()
-	fp.ShowHidden = false
-	fp.AllowedTypes = nil // any file
+	fp.ShowHidden = true
+	fp.FileAllowed = true
+	fp.DirAllowed = false // Enter в каталоге = зайти; для папки используй S
+	fp.AllowedTypes = nil
+	fp.SetHeight(15)
 
 	return Model{
 		di:      di,
@@ -443,7 +446,8 @@ func (m Model) View() string {
 	}
 	if m.pickerOn {
 		return borderSty.Width(m.width - 2).Render(
-			titleStyle.Render("Pick a file to send")+"  "+dimStyle.Render("Esc=cancel  Enter=select")+"\n"+
+			titleStyle.Render("Pick a file to send")+"  "+
+				dimStyle.Render("Enter=select  Esc=cancel  (folders: use S for text path)")+"\n"+
 				m.picker.View())
 	}
 
