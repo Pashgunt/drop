@@ -1,125 +1,141 @@
 # ldrop
 
-Быстрая одноранговая передача файлов и папок в локальной сети. Обнаружение
-через mDNS, транспорт — HTTP/3 поверх QUIC, папки жмутся LZ4 на лету.
+Peer-to-peer file and folder transfer over the LAN. Devices discover each
+other via mDNS; the transport is HTTP/3 over QUIC; folders are streamed
+as `tar` compressed with LZ4.
 
-## Возможности
+## Features
 
-- Отправка нескольких файлов и папок одной сессией.
-- Папки стримятся как `tar` поверх `lz4` — без промежуточного буфера,
-  память плоская даже на больших деревьях.
-- Приёмник подтверждает раздачу вручную (`accept` / `reject`).
-- Отмена как раздачи, так и активного приёма.
-- Прогресс, скорость, ETA (для файлов — с процентом; для папок — байты
-  сжатого потока).
-- Транспорт: QUIC/HTTP3 с тюнингом flow-control (8 MiB / 32 MiB окна)
-  и увеличенным UDP-буфером (7 MiB).
-- Self-signed TLS на каждую раздачу — доверие обеспечивается mDNS-локальностью.
-- Защита от zip-slip при распаковке архивов.
+- Send multiple files and folders in a single session.
+- Folders stream as `tar` over `lz4` — no buffering, memory stays flat
+  regardless of tree size.
+- Explicit confirmation on the receiver (`accept` / `reject`).
+- Cancel both active sends and active receives.
+- Progress, speed, ETA (percentage for files; bytes-over-time for folders).
+- QUIC/HTTP3 transport tuned for LAN throughput (8 MiB / 32 MiB flow-control
+  windows, 7 MiB UDP socket buffers).
+- Stable per-device TLS identity + first-use fingerprint pinning (TOFU) —
+  known / NEW / !! CHANGED badge on every offer.
+- SHA-256 verification of every file with resumable downloads via `.part`
+  staging + HTTP Range.
+- Zip-slip protection during archive extraction.
+- Structured logging via `log/slog`.
 
-## Установка
+## Install
 
 ```sh
 make build
 ```
 
-или напрямую:
+Or directly:
 
 ```sh
 go build -o ldrop .
 ```
 
-Требуется Go 1.26+.
+Requires Go 1.26+.
 
-## Использование
+## Usage
 
-Запуск:
+Just run:
 
 ```sh
 ./ldrop
 ```
 
-Флаги CLI:
+CLI flags:
 
-- `-config <path>` — путь к файлу конфига (по умолчанию — OS-specific dir).
-- `-d <dir>` — переопределить папку загрузок на этот запуск.
-- `-n <name>` — переопределить имя устройства.
-- `-p <port>` — переопределить порт (`0` = свободный от ОС).
-- `-repl` — использовать классический line-based REPL вместо TUI (по умолчанию TUI).
-- `-v` — verbose (debug) логи.
+- `-config <path>` — config file path (default: OS-specific config dir).
+- `-d <dir>` — override download dir for this run.
+- `-n <name>` — override device name.
+- `-p <port>` — override UDP port (`0` = OS picks).
+- `-repl` — use the classic line-based REPL instead of the TUI.
+- `-v` — verbose (debug) logging.
 
-### Терминальный интерфейс
+### Terminal UI
 
-По умолчанию `./ldrop` открывает TUI. Панели:
+`./ldrop` starts the TUI by default. Panes:
 
-- **Peers** — устройства, чей mDNS-анонс виден за последние 30 сек.
-- **Pending** — офферы, ждущие accept/reject (с badge: `known` / `NEW` / `!! CHANGED`).
-- **Receiving** — активные приёмы, прогресс-бар + текущий item.
-- **Sending** — активные раздачи, тот же прогресс-бар.
-- **History** — последние 200 передач (in/out, статус, куда сохранено).
+- **Peers** — devices whose mDNS announcement was seen in the last 30 seconds.
+- **Pending** — offers awaiting a decision, each tagged `known` / `NEW` / `!! CHANGED`.
+- **Receiving** — active downloads with progress bar + current item.
+- **Sending** — active uploads with progress bar.
+- **History** — last 200 transfers (direction, status, path).
 
-Ниже — прокручиваемый Log, внизу — статус-строка (короткий fingerprint
-устройства + подсказки).
+Below the panes: a scrollable Log. At the bottom: status bar (short
+device fingerprint + key hints).
 
 ```sh
-./ldrop           # TUI (по умолчанию)
-./ldrop -repl     # классический REPL
+./ldrop           # TUI (default)
+./ldrop -repl     # classic REPL
 ```
 
-Клавиши TUI:
+TUI keys:
 
-| Клавиша              | Действие                                           |
-|----------------------|----------------------------------------------------|
-| `Tab` / `Shift+Tab`  | переключение фокуса между панелями                 |
-| `↑` / `↓` / `k` / `j`| курсор в панели                                    |
-| `PgUp` / `PgDn`      | скролл лога, `Home`/`End` — верх/низ               |
-| `s`                  | файловый пикер (Enter — выбрать, Esc — отменить)   |
-| `S`                  | ввод пути текстом                                  |
-| `a` / `r`            | accept / reject выбранного оффера                  |
-| `A` / `R`            | accept / reject всех pending                       |
-| `c`                  | отменить выбранную передачу                        |
-| `f`                  | forget device (снять fingerprint из known_hosts)   |
-| `:`                  | свободный ввод: `send`/`cancel`/`accept`/`reject`/`forget` |
-| `?`                  | краткая справка в статус-строке                    |
-| `q` / `Ctrl+C`       | выход (спросит подтверждение при активных передачах)|
+| Key                    | Action                                                    |
+|------------------------|-----------------------------------------------------------|
+| `Tab` / `Shift+Tab`    | switch focus between panes                                |
+| `↑` / `↓` / `k` / `j`  | move cursor in the focused pane                           |
+| `PgUp` / `PgDn`        | scroll the Log; `Home` / `End` jump to top / tail         |
+| `s`                    | open the file picker                                      |
+| `S`                    | type a path (or several) manually                         |
+| `a` / `r`              | accept / reject the focused offer                         |
+| `A` / `R`              | accept / reject all pending offers                        |
+| `c`                    | cancel the focused active transfer                        |
+| `f`                    | forget device (drop its fingerprint from `known_hosts`)   |
+| `:`                    | free-form command: `send` / `cancel` / `accept` / `reject` / `forget` |
+| `?`                    | short hint line                                           |
+| `q` / `Ctrl+C`         | quit (asks for confirmation if transfers are active)      |
 
-Приёмник в TUI стартует автоматически. Системная нотификация на новый
-offer (`terminal-notifier` на macOS / `notify-send` на Linux) — если
-поставлены; иначе тихо пропускается.
+Inside the file picker:
 
-### Команды REPL
+| Key                    | Action                                    |
+|------------------------|-------------------------------------------|
+| `↑` / `↓` / `j` / `k`  | move                                      |
+| `→` / `Enter` / `l`    | enter directory / select file             |
+| `←` / `Backspace` / `h`| go up                                     |
+| `.`                    | send the current directory as-is (folder) |
+| `g`                    | jump to an arbitrary path (`~` expanded)  |
+| `Esc`                  | cancel picker                             |
 
-| Команда                          | Описание                                              |
-|----------------------------------|-------------------------------------------------------|
-| `start`                          | start listening for shares                            |
-| `send <path> [<path> ...]`       | share files/folders as one session                    |
-| `pending`                        | offers awaiting decision                              |
-| `accept [<id>\|all]`             | accept an offer                                       |
-| `reject [<id>\|all]`             | reject an offer                                       |
-| `active`                         | active transfers                                      |
-| `cancel [<id>\|all]`             | cancel an active transfer                             |
-| `peers`                          | peers seen on the LAN                                 |
-| `history`                        | recent transfers                                      |
-| `forget <device>`                | remove a device fingerprint                           |
+The receiver starts automatically in TUI mode. On new offers, an OS
+notification is fired (`terminal-notifier` on macOS, `notify-send` on
+Linux); silent no-op if neither is installed.
+
+### REPL commands
+
+| Command                                | Description                                    |
+|----------------------------------------|------------------------------------------------|
+| `start`                                | start listening for shares                     |
+| `send <path> [<path> ...]`             | share files/folders as one session             |
+| `pending`                              | list offers awaiting a decision                |
+| `accept [<id>\|all]`                   | accept an offer                                |
+| `reject [<id>\|all]`                   | reject an offer                                |
+| `active`                               | list active transfers                          |
+| `cancel [<id>\|all]`                   | cancel an active transfer                      |
+| `peers`                                | peers seen on the LAN                          |
+| `history`                              | recent transfers                               |
+| `forget <device>`                      | remove a device fingerprint                    |
 | `config` / `config edit` / `config set <k> <v>` | show / edit / set config              |
+| `help` / `?`                           | show help                                      |
 
-Пути с пробелами — в двойных кавычках:
+Quote paths that contain spaces:
 
 ```
 send "My Docs" ./photo.jpg /tmp/big.iso
 ```
 
-`id` в командах — короткая форма (первые 8 hex). Уникальный префикс тоже работает.
+`id` in commands is the short form (first 8 hex). A unique prefix also works.
 
-## Конфиг
+## Configuration
 
-Файл лежит в OS-specific каталоге:
+Config file location (OS-specific):
 
 - macOS: `~/Library/Application Support/ldrop/config.json`
 - Linux: `${XDG_CONFIG_HOME:-~/.config}/ldrop/config.json`
 - Windows: `%AppData%/ldrop/config.json`
 
-Поля:
+Fields:
 
 ```json
 {
@@ -132,97 +148,108 @@ send "My Docs" ./photo.jpg /tmp/big.iso
 }
 ```
 
-- `auto_accept_known` — автопринятие оффера, если fingerprint отправителя
-  уже в `known_hosts.json`.
-- `strict_tofu` — автоотклонение при `!! CHANGED`.
-- `notify` — системные нотификации на новый offer.
+- `auto_accept_known` — auto-accept an offer when the sender's fingerprint
+  is already in `known_hosts.json`.
+- `strict_tofu` — auto-reject on `!! CHANGED` (fingerprint no longer matches).
+- `notify` — fire OS notifications for new offers.
 
-Рядом с `config.json` лежат:
+Alongside `config.json`:
 
-- `cert.pem` / `key.pem` — стабильная TLS-identity устройства (10 лет).
-- `known_hosts.json` — TOFU-таблица `device_name → fingerprint`.
+- `cert.pem` / `key.pem` — stable per-device TLS identity (10-year cert).
+- `known_hosts.json` — TOFU table `device_name → fingerprint`.
 
-`~` в `download_dir` разворачивается в домашнюю папку.
+A leading `~` in `download_dir` is expanded to the user's home directory.
 
-## Протокол передачи
+## Transfer protocol
 
 ```
 Sender (S)                                     Receiver (R)
 --------                                       ------------
-listener UDP + http3.Server + self-signed TLS
+UDP listener + http3.Server + persistent TLS
 mDNS advertise: SessionSummary{sid, name, count}
-                                        ─────► R видит анонс
+                                        ─────► R sees the announcement
                                                R: POST /ack
 peer.Add                            ◄─────
                                         ─────► R: GET /manifest?session_id=…
 return ShareSession JSON            ─────►
-                                               R: показывает offer, ждёт accept
-                                               ── если reject → сразу POST /done
-                                               ── если accept, для каждого item:
+                                               R: shows offer, waits for accept
+                                               ── if reject → POST /done immediately
+                                               ── if accept, for each item:
                                                     file → GET /download?...
-return file bytes (single QUIC stream) ─►     R: сохраняет
+return file bytes (single QUIC stream) ─►     R: writes into <name>.part
                                                     dir  → GET /archive?...
-return tar+lz4 stream                  ─►     R: распаковывает на лету
+return tar+lz4 stream                  ─►     R: extracts on the fly
+                                               R: verifies sha256, renames
+                                                  <name>.part → <name>
                                                R: POST /done
 peer.Delete                         ◄─────
-WaitAll возвращает → сервер graceful shutdown
+WaitAll returns → graceful shutdown
 ```
 
-- mDNS-payload компактный (только `session_id`, `name`, `count`);
-  полный список — через HTTP.
-- Один QUIC-стрим на файл — мультиплексирование и flow-control делает
-  сам транспорт; параллельные Range-запросы не нужны (сервер их
-  поддерживает для сторонних клиентов вроде `curl --http3`).
-- Отмена: приёмник рвёт `context` (in-flight запросы падают);
-  отправитель делает `http3.Server.Close()`, обрывая все стримы.
-- `Done` шлётся даже при `reject`/отмене, чтобы отправитель не висел
-  до `SenderTimeout` (5 мин).
+- The mDNS payload is intentionally tiny (`session_id`, `name`, `count`);
+  the full item list is fetched via HTTP.
+- One QUIC stream per file — the transport handles multiplexing and
+  flow-control on its own; parallel Range requests aren't needed. The
+  server still handles Range for third-party clients such as `curl --http3`.
+- Cancellation: the receiver tears down its per-transfer `context`
+  (in-flight requests fail fast); the sender calls
+  `http3.Server.Close()` to abort in-flight streams.
+- `Done` is sent even on `reject` / cancel so the sender doesn't sit
+  around until `SenderTimeout` (5 minutes).
 
-## Структура кода
+## Code layout
 
 ```
-main.go             CLI-цикл, парсинг команд
-config/             загрузка/сохранение config.json
+main.go             CLI loop / flag parsing / mode dispatch
+config/             load/save config.json
 dto/                ShareSession, ShareItem, SessionSummary
-service/file.go     FileService: shared-сессии, WriteDirArchive/ExtractDirArchive
-handler/            HTTP-эндпоинты /ack /done /manifest /download /archive
-server/http.go      обёртка http3.Server (Start / Close / ForceClose)
-server/listener.go  UDP-listener + self-signed TLS + буферы 7 MiB
-server/mdns.go      анонс в mDNS
-client/http.go      клиентский http3.Transport, все GET/POST-обёртки
-client/mdns.go      клиентский mDNS-опрос
-app/sender.go       Sender: lifecycle раздачи, реестр активных, Cancel
-app/receiver.go     Receiver: mDNS-очередь, handleTransfer, скачивание
-app/offer.go        OfferManager: pending + active, поиск по префиксу
-app/bootstrap.go    DI-контейнер
-utils/param.go      таймауты, окна QUIC, размер UDP-буфера
-utils/tls.go        генерация self-signed cert (ECDSA P-256, 24 ч)
-utils/peer.go       счётчик активных пиров с WaitGroup + Started-канал
-utils/set.go        потокобезопасный set строк (дедуп mDNS)
-utils/progress.go   прогресс, скорость, ETA + Reader-обёртка
+service/file.go     FileService: shared sessions, WriteDirArchive/ExtractDirArchive
+handler/            HTTP endpoints /ack /done /manifest /download /archive
+server/http.go      http3.Server wrapper (Start / Close / ForceClose)
+server/listener.go  UDP listener + TLS + 7 MiB socket buffers
+server/mdns.go      mDNS announcement
+client/http.go      http3.Transport, all GET/POST helpers, fingerprint capture
+client/mdns.go      mDNS query loop
+app/sender.go       Sender: send lifecycle, active registry, Cancel
+app/receiver.go     Receiver: mDNS queue, handleTransfer, downloads
+app/offer.go        OfferManager: pending + active, prefix lookup, Progress link
+app/history.go      bounded ring of finished transfers (in/out, status, path)
+app/peers.go        PeerTracker: recently-seen devices with TTL
+app/bootstrap.go    DI container
+tui/                Bubble Tea UI (panes, filepicker, log, key handling)
+tui/log.go          slog.Handler routing records into the Log pane
+utils/param.go      timeouts, QUIC windows, UDP buffer size
+utils/tls.go        LoadOrCreateTLS: persistent ECDSA P-256 identity
+utils/known_hosts.go TOFU table (JSON on disk)
+utils/notify.go     OS notifications (terminal-notifier / notify-send)
+utils/peer.go       active-peer counter (WaitGroup + Started channel)
+utils/set.go        thread-safe string set (mDNS dedup)
+utils/progress.go   progress counter, speed, ETA + Reader/Writer wraps
 ```
 
-## Тесты
+## Tests
 
 ```sh
-make test         # обычный go test
-make test-race    # с race detector
-make cover        # с покрытием по пакетам
+make test         # plain go test
+make test-race    # with race detector
+make cover        # per-package coverage (text)
+make cover-html   # HTML report at coverage.html
 ```
 
-- Юниты: `dto`, `service` (archive roundtrip + zip-slip), `utils`
-  (Set, Peer, Progress, TLS), `handler` (все эндпоинты), `config`,
-  `app/offer`, `senderName`.
-- Интеграционник (`app/integration_test.go`): реальный `http3.Server` +
-  `client.HTTP` на localhost, передача 200 KiB файла и папки с
-  вложенностью, проверка Ack/Manifest/Download/Archive/Done.
+- Unit tests: `dto`, `service` (archive roundtrip + zip-slip), `utils`
+  (Set, Peer, Progress, TLS, KnownHosts), `handler` (every endpoint),
+  `config`, `app/offer`, `app/history`, `app/peers`, `senderName`, resume
+  logic (`resumeOffset`, `seedHasher`), `Sender.HasSession`.
+- Regression: `TestSender_ConcurrentSendsStayActive` catches the
+  historical shared-`Peer` bug.
+- Integration: `app/integration_test.go` spins up a real `http3.Server` +
+  `client.HTTP` on `localhost`, transfers a 200 KiB file and a folder
+  with nested content, checks the full Ack / Manifest / Download /
+  Archive / Done flow.
 
-Покрытие: `dto` 89%, `service` 68%, `handler` 66%, `config` 66%,
-`utils` 61%, `app` 28% (интеграционник даёт cross-package 35% по коду).
+## Dependencies
 
-## Зависимости
-
-- `github.com/quic-go/quic-go` — QUIC/HTTP3
-- `github.com/hashicorp/mdns` — обнаружение в LAN
-- `github.com/pierrec/lz4/v4` — компрессия папок
-- `golang.org/x/sync` (indirect)
+- `github.com/quic-go/quic-go` — QUIC / HTTP3
+- `github.com/hashicorp/mdns` — LAN service discovery
+- `github.com/pierrec/lz4/v4` — folder compression
+- `github.com/charmbracelet/bubbletea` / `bubbles` / `lipgloss` — TUI

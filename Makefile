@@ -5,17 +5,17 @@ PKG    := ./...
 
 help:
 	@echo "targets:"
-	@echo "  build       — go build -o $(BINARY) (TUI по умолчанию)"
-	@echo "  run         — go run . (TUI по умолчанию)"
-	@echo "  run-repl    — go run . -repl (классический REPL)"
-	@echo "  test        — go test $(PKG)"
-	@echo "  test-race   — go test -race -count=1 $(PKG)"
-	@echo "  cover       — покрытие по пакетам (текст)"
-	@echo "  cover-html  — HTML-отчёт coverage.html"
-	@echo "  vet         — go vet $(PKG)"
-	@echo "  fmt         — gofmt -w ."
-	@echo "  tidy        — go mod tidy"
-	@echo "  clean       — удалить бинарь и coverage-артефакты"
+	@echo "  build       build binary (TUI is the default UI)"
+	@echo "  run         go run . (TUI)"
+	@echo "  run-repl    go run . -repl (classic REPL)"
+	@echo "  test        go test $(PKG)"
+	@echo "  test-race   go test -race -count=1 $(PKG)"
+	@echo "  cover       per-package coverage (text)"
+	@echo "  cover-html  HTML coverage report (coverage.html)"
+	@echo "  vet         go vet $(PKG)"
+	@echo "  fmt         gofmt -w ."
+	@echo "  tidy        go mod tidy"
+	@echo "  clean       remove binary and coverage artifacts"
 
 build:
 	go build -o $(BINARY) .
@@ -38,7 +38,7 @@ cover:
 cover-html:
 	go test -count=1 -coverprofile=coverage.out -coverpkg=$(PKG) $(PKG)
 	go tool cover -html=coverage.out -o coverage.html
-	@echo "открой coverage.html"
+	@echo "open coverage.html"
 
 vet:
 	go vet $(PKG)
