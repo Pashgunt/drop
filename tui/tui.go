@@ -234,8 +234,17 @@ func (m Model) updateNormal(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 }
 
 func (m Model) updatePicker(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
-	if msg.String() == "esc" {
+	switch msg.String() {
+	case "esc":
 		m.pickerOn = false
+		return m, nil
+	case "g":
+		// Прыжок в произвольный путь: открываем textinput поверх picker.
+		m.inputMode = "goto"
+		m.input.Prompt = "goto: "
+		m.input.SetValue(m.picker.CurrentDirectory)
+		m.input.CursorEnd()
+		m.input.Focus()
 		return m, nil
 	}
 	var cmd tea.Cmd
@@ -285,6 +294,14 @@ func (m Model) updateInput(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 			m.doSend(val)
 		case "cmd":
 			m.doCommand(val)
+		case "goto":
+			// Expand ~, jump picker into val (must be a directory).
+			p := expandHome(val)
+			if info, err := osStat(p); err == nil && info.IsDir() {
+				m.picker.CurrentDirectory = p
+				return m, m.picker.Init()
+			}
+			m.message = "goto: not a directory: " + p
 		}
 		return m, nil
 	}
@@ -449,11 +466,15 @@ func (m Model) View() string {
 		return "terminal too narrow"
 	}
 	if m.pickerOn {
-		hints := "↑↓ move  →/Enter open/select  ←/Backspace up  Esc cancel  (folders: use S)"
+		hints := "↑↓ move  →/Enter open/select  ←/Backspace up  g goto path  Esc cancel  (folders: use S)"
+		body := m.picker.View()
+		if m.inputMode == "goto" {
+			body = m.input.View() + "\n" + body
+		}
 		return borderSty.Width(m.width - 2).Render(
 			titleStyle.Render("Pick a file to send  ")+dimStyle.Render(m.picker.CurrentDirectory)+"\n"+
 				dimStyle.Render(hints)+"\n"+
-				m.picker.View())
+				body)
 	}
 
 	statusHeight := 2
