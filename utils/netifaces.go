@@ -1,8 +1,27 @@
 package utils
 
-import "net"
+import (
+	"net"
+	"strings"
+)
+
+var virtualIfacePrefixes = []string{
+	"docker", "br-", "veth", "virbr",
+	"vboxnet", "vmnet", "vnet", "vethernet",
+	"tun", "tap", "utun",
+	"awdl", "llw",
+	"wg", "zt", "tailscale", "ts",
+}
 
 func LocalIPs() []net.IP {
+	real, fallback := collectIPs(false), collectIPs(true)
+	if len(real) > 0 {
+		return real
+	}
+	return fallback
+}
+
+func collectIPs(includeVirtual bool) []net.IP {
 	ifaces, err := net.Interfaces()
 	if err != nil {
 		return nil
@@ -11,6 +30,9 @@ func LocalIPs() []net.IP {
 	var v4, v6 []net.IP
 	for _, ifi := range ifaces {
 		if ifi.Flags&net.FlagUp == 0 || ifi.Flags&net.FlagLoopback != 0 {
+			continue
+		}
+		if !includeVirtual && isVirtualIface(ifi.Name) {
 			continue
 		}
 		addrs, err := ifi.Addrs()
@@ -36,4 +58,14 @@ func LocalIPs() []net.IP {
 		}
 	}
 	return append(v4, v6...)
+}
+
+func isVirtualIface(name string) bool {
+	lower := strings.ToLower(name)
+	for _, p := range virtualIfacePrefixes {
+		if strings.HasPrefix(lower, p) {
+			return true
+		}
+	}
+	return false
 }
