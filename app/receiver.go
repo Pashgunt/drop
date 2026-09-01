@@ -275,7 +275,7 @@ func (r *Receiver) downloadFile(ctx context.Context, entry *mdns.ServiceEntry, s
 	prog.Start()
 	defer prog.Stop()
 
-	finalPath := filepath.Join(r.fileService.DownloadDir(), filepath.Clean(item.Name))
+	finalPath := filepath.Join(r.fileService.DownloadDir(), utils.SafeRelPath(filepath.Clean(item.Name)))
 	if err := os.MkdirAll(filepath.Dir(finalPath), 0o755); err != nil {
 		return fmt.Errorf("create parent dir: %w", err)
 	}

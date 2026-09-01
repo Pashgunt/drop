@@ -1,11 +1,14 @@
-BINARY := ldrop
-PKG    := ./...
+BINARY  := ldrop
+PKG     := ./...
+DIST    := dist
+LDFLAGS := -s -w
 
-.PHONY: build run run-repl test test-race cover cover-html vet fmt tidy clean help
+.PHONY: build run run-repl release test test-race cover cover-html vet fmt tidy clean help
 
 help:
 	@echo "targets:"
-	@echo "  build       build binary (TUI is the default UI)"
+	@echo "  build       build binary for the host OS (TUI is the default UI)"
+	@echo "  release     cross-compile binaries for macOS/Linux/Windows into $(DIST)/"
 	@echo "  run         go run . (TUI)"
 	@echo "  run-repl    go run . -repl (classic REPL)"
 	@echo "  test        go test $(PKG)"
@@ -15,10 +18,20 @@ help:
 	@echo "  vet         go vet $(PKG)"
 	@echo "  fmt         gofmt -w ."
 	@echo "  tidy        go mod tidy"
-	@echo "  clean       remove binary and coverage artifacts"
+	@echo "  clean       remove binary, dist/ and coverage artifacts"
 
 build:
-	go build -o $(BINARY) .
+	go build -ldflags "$(LDFLAGS)" -o $(BINARY) .
+
+release:
+	@mkdir -p $(DIST)
+	GOOS=darwin  GOARCH=arm64 go build -ldflags "$(LDFLAGS)" -o $(DIST)/$(BINARY)-macos-arm64        .
+	GOOS=darwin  GOARCH=amd64 go build -ldflags "$(LDFLAGS)" -o $(DIST)/$(BINARY)-macos-amd64        .
+	GOOS=linux   GOARCH=amd64 go build -ldflags "$(LDFLAGS)" -o $(DIST)/$(BINARY)-linux-amd64        .
+	GOOS=linux   GOARCH=arm64 go build -ldflags "$(LDFLAGS)" -o $(DIST)/$(BINARY)-linux-arm64        .
+	GOOS=windows GOARCH=amd64 go build -ldflags "$(LDFLAGS)" -o $(DIST)/$(BINARY)-windows-amd64.exe  .
+	GOOS=windows GOARCH=arm64 go build -ldflags "$(LDFLAGS)" -o $(DIST)/$(BINARY)-windows-arm64.exe  .
+	@ls -lh $(DIST)
 
 run:
 	go run .
@@ -50,4 +63,4 @@ tidy:
 	go mod tidy
 
 clean:
-	rm -f $(BINARY) coverage.out coverage.html
+	rm -rf $(BINARY) $(DIST) coverage.out coverage.html

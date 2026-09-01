@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"io"
 	"ldrop/dto"
+	"ldrop/utils"
 	"os"
 	"path/filepath"
 	"strings"
@@ -70,7 +71,7 @@ func (fs *FileService) OpenSaveFile(name string) (*os.File, error) {
 		return nil, fmt.Errorf("create download dir: %w", err)
 	}
 
-	savePath := filepath.Join(fs.downloadDir, filepath.Clean(name))
+	savePath := filepath.Join(fs.downloadDir, utils.SafeRelPath(filepath.Clean(name)))
 	if err := os.MkdirAll(filepath.Dir(savePath), 0o755); err != nil {
 		return nil, fmt.Errorf("create parent dir: %w", err)
 	}
@@ -155,7 +156,7 @@ func (fs *FileService) ExtractDirArchive(name string, r io.Reader) error {
 		return fmt.Errorf("create download dir: %w", err)
 	}
 
-	destDir := filepath.Join(fs.downloadDir, filepath.Clean(name))
+	destDir := filepath.Join(fs.downloadDir, utils.SafeRelPath(filepath.Clean(name)))
 	if err := os.MkdirAll(destDir, 0o755); err != nil {
 		return fmt.Errorf("create dest dir: %w", err)
 	}
@@ -181,7 +182,8 @@ func (fs *FileService) ExtractDirArchive(name string, r io.Reader) error {
 			return fmt.Errorf("unsafe archive entry: %s", hdr.Name)
 		}
 
-		target := filepath.Join(destDir, cleanName)
+		safeName := utils.SafeRelPath(cleanName)
+		target := filepath.Join(destDir, safeName)
 		if target != filepath.Clean(destDir) && !strings.HasPrefix(target, destPrefix) {
 			return fmt.Errorf("unsafe archive entry: %s", hdr.Name)
 		}

@@ -35,6 +35,69 @@ go build -o ldrop .
 
 Requires Go 1.26+.
 
+### Cross-compile a release
+
+Pure Go — no CGO needed. Build all supported OS/arch binaries into `dist/`:
+
+```sh
+make release
+```
+
+Produces:
+
+```
+dist/ldrop-macos-arm64
+dist/ldrop-macos-amd64
+dist/ldrop-linux-amd64
+dist/ldrop-linux-arm64
+dist/ldrop-windows-amd64.exe
+dist/ldrop-windows-arm64.exe
+```
+
+## Platform notes
+
+`ldrop` runs on macOS, Linux and Windows. The transport (QUIC over UDP,
+mDNS, `tar+lz4`) is identical on every platform; the notes below cover
+per-OS quirks.
+
+### Windows
+
+- On first run, Windows Defender Firewall prompts for UDP access. Allow
+  it for private networks; without it, mDNS discovery is blocked.
+- OS notifications use a PowerShell balloon (`System.Windows.Forms.NotifyIcon`).
+  No extra software required.
+- Filenames arriving from macOS/Linux are sanitized on extraction —
+  reserved characters (`< > : " | ? *`) become `_`, and reserved device
+  names (`CON`, `PRN`, `NUL`, `COM1`…`LPT9`) are prefixed with `_`.
+- TUI works best in Windows Terminal; the legacy `cmd.exe` may render
+  borders and colors imperfectly.
+- Config editor: `notepad` unless `%EDITOR%` is set.
+
+### Linux
+
+- OS notifications require `notify-send` (usually the
+  `libnotify-bin` / `libnotify` package).
+- For LAN-speed throughput, raise the UDP receive/send buffer limit
+  (default is typically 208 KiB):
+
+  ```sh
+  sudo sysctl -w net.core.rmem_max=7340032
+  sudo sysctl -w net.core.wmem_max=7340032
+  ```
+
+  Persist by adding both lines to `/etc/sysctl.d/99-ldrop.conf`. If not
+  raised, `ldrop` still works — you will just see a `udp read buffer not
+  raised` warning in the log and slightly lower peak throughput.
+- Config editor: `$EDITOR` (falls back to `vi`).
+
+### macOS
+
+- OS notifications require `terminal-notifier`
+  (`brew install terminal-notifier`).
+- The kernel already allows large UDP buffers by default; no tuning
+  needed.
+- Config editor: `$EDITOR` (falls back to `vi`).
+
 ## Usage
 
 Just run:
@@ -100,7 +163,8 @@ Inside the file picker:
 
 The receiver starts automatically in TUI mode. On new offers, an OS
 notification is fired (`terminal-notifier` on macOS, `notify-send` on
-Linux); silent no-op if neither is installed.
+Linux, PowerShell balloon on Windows); silent no-op if the platform's
+helper is missing.
 
 ### REPL commands
 

@@ -15,6 +15,7 @@ import (
 	"os"
 	"os/exec"
 	"os/signal"
+	"runtime"
 	"strings"
 	"sync"
 	"syscall"
@@ -303,7 +304,11 @@ func handleCommand(ctx context.Context, di *app.DI, cfg *config.Config, startOnc
 func editConfig(cfg *config.Config) error {
 	editor := os.Getenv("EDITOR")
 	if editor == "" {
-		editor = "vi"
+		if runtime.GOOS == "windows" {
+			editor = "notepad"
+		} else {
+			editor = "vi"
+		}
 	}
 	cmd := exec.Command(editor, cfg.Path())
 	cmd.Stdin = os.Stdin

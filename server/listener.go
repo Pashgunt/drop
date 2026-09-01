@@ -4,6 +4,7 @@ import (
 	"crypto/tls"
 	"fmt"
 	"ldrop/utils"
+	"log/slog"
 	"net"
 )
 
@@ -21,8 +22,14 @@ func NewListener(port int, tlsConf *tls.Config) (*Listener, error) {
 	if err != nil {
 		return nil, err
 	}
-	_ = conn.SetReadBuffer(utils.UDPBufferSize)
-	_ = conn.SetWriteBuffer(utils.UDPBufferSize)
+	if err := conn.SetReadBuffer(utils.UDPBufferSize); err != nil {
+		slog.Warn("udp read buffer not raised — throughput may be limited (see README: rmem_max on Linux, sysctl on macOS)",
+			"requested", utils.UDPBufferSize, "err", err)
+	}
+	if err := conn.SetWriteBuffer(utils.UDPBufferSize); err != nil {
+		slog.Warn("udp write buffer not raised — throughput may be limited",
+			"requested", utils.UDPBufferSize, "err", err)
+	}
 
 	if tlsConf == nil {
 		tlsConf, err = utils.GenerateSelfSignedTLS()

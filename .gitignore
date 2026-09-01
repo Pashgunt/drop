@@ -3,3 +3,7 @@ download
 .ai/*
 *.txt
 /ldrop
+/ldrop-linux
+/dist
+coverage.out
+coverage.html
