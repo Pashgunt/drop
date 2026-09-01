@@ -1,9 +1,11 @@
 package server
 
 import (
+	"fmt"
 	"io"
 	"ldrop/utils"
 	"log"
+	"log/slog"
 	"strconv"
 	"time"
 
@@ -17,13 +19,19 @@ type MDNS struct {
 func NewMDNS(listener *Listener, deviceName string, payload []string) (*MDNS, error) {
 	instance := deviceName + "-" + strconv.FormatInt(time.Now().UnixNano(), 10)
 
+	ips := utils.LocalIPs()
+	if len(ips) == 0 {
+		return nil, fmt.Errorf("no usable LAN interface: connect to a network first")
+	}
+	slog.Info("mdns advertising", "instance", instance, "port", listener.GetPort(), "ips", ips)
+
 	zone, err := mdns.NewMDNSService(
 		instance,
 		utils.Service,
 		"",
 		"",
 		listener.GetPort(),
-		nil,
+		ips,
 		payload,
 	)
 	if err != nil {
