@@ -26,8 +26,6 @@ const (
 	paneCount
 )
 
-var paneNames = [...]string{"Peers", "Pending", "Receiving", "Sending", "History"}
-
 type tickMsg time.Time
 type logMsg string
 
@@ -61,7 +59,7 @@ type Model struct {
 	quitting    bool
 }
 
-func New(di *app.DI, cfg *config.Config, ctx context.Context) Model {
+func New(ctx context.Context, di *app.DI, cfg *config.Config) Model {
 	ti := textinput.New()
 	ti.Prompt = ""
 	ti.CharLimit = 512

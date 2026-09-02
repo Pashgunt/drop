@@ -2,6 +2,7 @@ package handler
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"ldrop/dto"
@@ -120,7 +121,7 @@ func (h *FileHandler) HandleDownload(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "Error opening file: "+err.Error(), http.StatusInternalServerError)
 		return
 	}
-	defer file.Close()
+	defer func() { _ = file.Close() }()
 
 	fileSize := fileInfo.Size()
 	disposition := mime.FormatMediaType("attachment", map[string]string{"filename": fileName})
@@ -153,7 +154,7 @@ func (h *FileHandler) HandleDownload(w http.ResponseWriter, r *http.Request) {
 		if _, err := file.Seek(start, 0); err != nil {
 			return
 		}
-		if _, err := io.CopyN(w, file, end-start+1); err != nil && err != io.EOF {
+		if _, err := io.CopyN(w, file, end-start+1); err != nil && !errors.Is(err, io.EOF) {
 			return
 		}
 		return

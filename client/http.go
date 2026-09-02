@@ -107,15 +107,15 @@ func (h *HTTP) buildURL(entry *mdns.ServiceEntry, path string, query map[string]
 	return u.String(), nil
 }
 
-func (h *HTTP) Ack(entry *mdns.ServiceEntry) error {
-	return h.postPeer(entry, "/ack", http.StatusCreated)
+func (h *HTTP) Ack(ctx context.Context, entry *mdns.ServiceEntry) error {
+	return h.postPeer(ctx, entry, "/ack", http.StatusCreated)
 }
 
-func (h *HTTP) Done(entry *mdns.ServiceEntry) error {
-	return h.postPeer(entry, "/done", http.StatusNoContent)
+func (h *HTTP) Done(ctx context.Context, entry *mdns.ServiceEntry) error {
+	return h.postPeer(ctx, entry, "/done", http.StatusNoContent)
 }
 
-func (h *HTTP) postPeer(entry *mdns.ServiceEntry, path string, expected int) error {
+func (h *HTTP) postPeer(ctx context.Context, entry *mdns.ServiceEntry, path string, expected int) error {
 	preparedUrl, err := h.buildURL(entry, path, nil)
 	if err != nil {
 		return fmt.Errorf("build URL: %w", err)
@@ -126,7 +126,13 @@ func (h *HTTP) postPeer(entry *mdns.ServiceEntry, path string, expected int) err
 		return fmt.Errorf("marshal body: %w", err)
 	}
 
-	resp, err := h.client.Post(preparedUrl, "application/json", bytes.NewBuffer(postBody))
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, preparedUrl, bytes.NewBuffer(postBody))
+	if err != nil {
+		return fmt.Errorf("new request: %w", err)
+	}
+	req.Header.Set("Content-Type", "application/json")
+
+	resp, err := h.client.Do(req)
 	if err != nil {
 		return fmt.Errorf("request failed: %w", err)
 	}
@@ -139,9 +145,9 @@ func (h *HTTP) postPeer(entry *mdns.ServiceEntry, path string, expected int) err
 	return nil
 }
 
-func (h *HTTP) DoWithRetry(ctx context.Context, entry *mdns.ServiceEntry, callback func(entry *mdns.ServiceEntry) error, retryCount int) error {
+func (h *HTTP) DoWithRetry(ctx context.Context, entry *mdns.ServiceEntry, callback func(ctx context.Context, entry *mdns.ServiceEntry) error, retryCount int) error {
 	var err error
-	if err = callback(entry); err == nil {
+	if err = callback(ctx, entry); err == nil {
 		return nil
 	}
 
@@ -150,7 +156,7 @@ func (h *HTTP) DoWithRetry(ctx context.Context, entry *mdns.ServiceEntry, callba
 		case <-ctx.Done():
 			return ctx.Err()
 		case <-time.After(time.Second * time.Duration(try)):
-			if err = callback(entry); err == nil {
+			if err = callback(ctx, entry); err == nil {
 				return nil
 			}
 		}

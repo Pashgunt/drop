@@ -19,9 +19,9 @@ type IfaceIP struct {
 }
 
 func LocalIfaceIPs() []IfaceIP {
-	real := collectIfaceIPs(false)
-	if len(real) > 0 {
-		return real
+	physical := collectIfaceIPs(false)
+	if len(physical) > 0 {
+		return physical
 	}
 	return collectIfaceIPs(true)
 }

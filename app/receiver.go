@@ -158,6 +158,7 @@ func (r *Receiver) handleTransfer(entry *mdns.ServiceEntry) {
 
 	if r.cfg != nil && r.cfg.Notify {
 		utils.Notify(
+			r.ctx,
 			fmt.Sprintf("ldrop: offer from %s", from),
 			fmt.Sprintf("%s (%d items)", session.Name, len(session.Items)),
 		)
@@ -315,7 +316,7 @@ func (r *Receiver) downloadFile(ctx context.Context, entry *mdns.ServiceEntry, s
 	prog.Add(startAt)
 
 	var body io.ReadCloser
-	err = r.client.DoWithRetry(ctx, entry, func(e *mdns.ServiceEntry) error {
+	err = r.client.DoWithRetry(ctx, entry, func(ctx context.Context, e *mdns.ServiceEntry) error {
 		b, err := r.client.Download(ctx, e, sessionID, item.ItemID, startAt)
 		if err != nil {
 			return err
@@ -418,7 +419,7 @@ func seedHasher(h hash.Hash, partPath string, upTo int64) error {
 	if err != nil {
 		return err
 	}
-	defer f.Close()
+	defer func() { _ = f.Close() }()
 	_, err = io.CopyN(h, f, upTo)
 	return err
 }

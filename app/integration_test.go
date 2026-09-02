@@ -81,7 +81,7 @@ func TestIntegration_TransferOverQUIC(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 	defer cancel()
 
-	if err := c.Ack(entry); err != nil {
+	if err := c.Ack(ctx, entry); err != nil {
 		t.Fatalf("Ack: %v", err)
 	}
 
@@ -136,7 +136,7 @@ func TestIntegration_TransferOverQUIC(t *testing.T) {
 		t.Errorf("nested.txt = %q", nested)
 	}
 
-	if err := c.Done(entry); err != nil {
+	if err := c.Done(ctx, entry); err != nil {
 		t.Fatalf("Done: %v", err)
 	}
 

@@ -36,7 +36,6 @@ func (p *Progress) Add(n int64) {
 func (p *Progress) Start() {
 	p.start = time.Now()
 	if SilentMode {
-
 		close(p.doneCh)
 		return
 	}

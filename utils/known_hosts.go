@@ -32,11 +32,10 @@ func (k *KnownHosts) Trust(deviceName, fingerprint string) string {
 	if fingerprint == "" {
 		return ""
 	}
-	existing := k.Get(deviceName)
-	switch {
-	case existing == "":
+	switch k.Get(deviceName) {
+	case "":
 		return ""
-	case existing == fingerprint:
+	case fingerprint:
 		return "known"
 	default:
 		return "changed"

@@ -1,9 +1,11 @@
-BINARY  := ldrop
-PKG     := ./...
-DIST    := dist
-LDFLAGS := -s -w
+BINARY         := ldrop
+PKG            := ./...
+DIST           := dist
+LDFLAGS        := -s -w
+GOVULNCHECK    ?= go run golang.org/x/vuln/cmd/govulncheck@latest
+GOLANGCI_LINT  ?= go run github.com/golangci/golangci-lint/v2/cmd/golangci-lint@latest
 
-.PHONY: build run run-repl release test test-race cover cover-html vet fmt tidy clean help
+.PHONY: build run run-repl release test test-race cover cover-html vet lint lint-fix vuln fmt tidy clean help
 
 help:
 	@echo "targets:"
@@ -16,6 +18,9 @@ help:
 	@echo "  cover       per-package coverage (text)"
 	@echo "  cover-html  HTML coverage report (coverage.html)"
 	@echo "  vet         go vet $(PKG)"
+	@echo "  lint        run golangci-lint"
+	@echo "  lint-fix    run golangci-lint with --fix"
+	@echo "  vuln        run govulncheck against $(PKG)"
 	@echo "  fmt         gofmt -w ."
 	@echo "  tidy        go mod tidy"
 	@echo "  clean       remove binary, dist/ and coverage artifacts"
@@ -55,6 +60,15 @@ cover-html:
 
 vet:
 	go vet $(PKG)
+
+lint:
+	$(GOLANGCI_LINT) run
+
+lint-fix:
+	$(GOLANGCI_LINT) run --fix
+
+vuln:
+	$(GOVULNCHECK) $(PKG)
 
 fmt:
 	gofmt -w .

@@ -54,7 +54,7 @@ func NewMDNS(listener *Listener, deviceName string, payload []string) (*MDNS, er
 			payload,
 		)
 		if err != nil {
-			m.shutdownAll()
+			_ = m.shutdownAll()
 			return nil, fmt.Errorf("mdns zone on %s: %w", name, err)
 		}
 
@@ -64,7 +64,7 @@ func NewMDNS(listener *Listener, deviceName string, payload []string) (*MDNS, er
 			Logger: discard,
 		})
 		if err != nil {
-			m.shutdownAll()
+			_ = m.shutdownAll()
 			return nil, fmt.Errorf("mdns server on %s: %w", name, err)
 		}
 		slog.Info("mdns advertising", "iface", name, "port", listener.GetPort(), "ips", g.ips)

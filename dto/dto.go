@@ -59,7 +59,6 @@ func (s *ShareSession) Summary() SessionSummary {
 }
 
 func NewSessionSummaryFromEntry(entryInfo string) (*SessionSummary, error) {
-
 	for _, candidate := range unquoteCandidates(entryInfo) {
 		sum := &SessionSummary{}
 		if err := json.Unmarshal([]byte(candidate), sum); err == nil {
@@ -162,7 +161,7 @@ func fileSha256(path string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	defer f.Close()
+	defer func() { _ = f.Close() }()
 	h := sha256.New()
 	if _, err := io.Copy(h, f); err != nil {
 		return "", err

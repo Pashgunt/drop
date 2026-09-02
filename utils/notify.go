@@ -1,20 +1,21 @@
 package utils
 
 import (
+	"context"
 	"os/exec"
 	"runtime"
 	"strings"
 )
 
-func Notify(title, body string) {
+func Notify(ctx context.Context, title, body string) {
 	var cmd *exec.Cmd
 	switch runtime.GOOS {
 	case "darwin":
-		cmd = exec.Command("terminal-notifier", "-title", title, "-message", body)
+		cmd = exec.CommandContext(ctx, "terminal-notifier", "-title", title, "-message", body)
 	case "linux":
-		cmd = exec.Command("notify-send", title, body)
+		cmd = exec.CommandContext(ctx, "notify-send", title, body)
 	case "windows":
-		cmd = exec.Command("powershell",
+		cmd = exec.CommandContext(ctx, "powershell",
 			"-NoProfile",
 			"-WindowStyle", "Hidden",
 			"-Command", windowsToastScript(title, body),

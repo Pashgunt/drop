@@ -103,7 +103,6 @@ func main() {
 }
 
 func runTUI(ctx context.Context, cancel context.CancelFunc, di *app.DI, cfg *config.Config, chSignal chan os.Signal) {
-
 	utils.SilentMode = true
 
 	origStdout := os.Stdout
@@ -127,7 +126,7 @@ func runTUI(ctx context.Context, cancel context.CancelFunc, di *app.DI, cfg *con
 		}
 	}()
 
-	model := tui.New(di, cfg, ctx)
+	model := tui.New(ctx, di, cfg)
 	p := tea.NewProgram(model,
 		tea.WithOutput(origStdout),
 		tea.WithInput(os.Stdin),
@@ -272,7 +271,7 @@ func handleCommand(ctx context.Context, di *app.DI, cfg *config.Config, startOnc
 		}
 		switch fields[1] {
 		case "edit":
-			if err := editConfig(cfg); err != nil {
+			if err := editConfig(ctx, cfg); err != nil {
 				fmt.Println(err)
 			}
 		case "set":
@@ -301,7 +300,7 @@ func handleCommand(ctx context.Context, di *app.DI, cfg *config.Config, startOnc
 	}
 }
 
-func editConfig(cfg *config.Config) error {
+func editConfig(ctx context.Context, cfg *config.Config) error {
 	editor := os.Getenv("EDITOR")
 	if editor == "" {
 		if runtime.GOOS == "windows" {
@@ -310,7 +309,7 @@ func editConfig(cfg *config.Config) error {
 			editor = "vi"
 		}
 	}
-	cmd := exec.Command(editor, cfg.Path())
+	cmd := exec.CommandContext(ctx, editor, cfg.Path())
 	cmd.Stdin = os.Stdin
 	cmd.Stdout = os.Stdout
 	cmd.Stderr = os.Stderr
