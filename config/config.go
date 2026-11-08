@@ -15,7 +15,10 @@ type Config struct {
 	Port            int    `json:"port"`
 	AutoAcceptKnown bool   `json:"auto_accept_known"`
 	StrictTOFU      bool   `json:"strict_tofu"`
-	Notify          bool   `json:"notify"`
+	// AllowedOnly rejects any peer whose fingerprint is not already in
+	// known_hosts (hard allow-list).
+	AllowedOnly bool `json:"allowed_only"`
+	Notify      bool `json:"notify"`
 
 	path string
 }
@@ -103,6 +106,10 @@ func (c *Config) KnownHostsPath() string {
 	return filepath.Join(filepath.Dir(c.path), "known_hosts.json")
 }
 
+func (c *Config) HistoryPath() string {
+	return filepath.Join(filepath.Dir(c.path), "history.json")
+}
+
 func (c *Config) ExpandDownloadDir() string {
 	return expandHome(c.DownloadDir)
 }
@@ -140,6 +147,12 @@ func (c *Config) Set(key, value string) error {
 			return fmt.Errorf("strict_tofu must be true/false: %w", err)
 		}
 		c.StrictTOFU = v
+	case "allowed_only":
+		v, err := strconv.ParseBool(value)
+		if err != nil {
+			return fmt.Errorf("allowed_only must be true/false: %w", err)
+		}
+		c.AllowedOnly = v
 	case "notify":
 		v, err := strconv.ParseBool(value)
 		if err != nil {
@@ -147,15 +160,15 @@ func (c *Config) Set(key, value string) error {
 		}
 		c.Notify = v
 	default:
-		return fmt.Errorf("unknown key %q (known: download_dir, device_name, port, auto_accept_known, strict_tofu, notify)", key)
+		return fmt.Errorf("unknown key %q (known: download_dir, device_name, port, auto_accept_known, strict_tofu, allowed_only, notify)", key)
 	}
 	return nil
 }
 
 func (c *Config) String() string {
 	return fmt.Sprintf(
-		"path:              %s\ndownload_dir:      %s\ndevice_name:       %s\nport:              %d\nauto_accept_known: %t\nstrict_tofu:       %t\nnotify:            %t",
-		c.path, c.DownloadDir, c.DeviceName, c.Port, c.AutoAcceptKnown, c.StrictTOFU, c.Notify,
+		"path:              %s\ndownload_dir:      %s\ndevice_name:       %s\nport:              %d\nauto_accept_known: %t\nstrict_tofu:       %t\nallowed_only:      %t\nnotify:            %t",
+		c.path, c.DownloadDir, c.DeviceName, c.Port, c.AutoAcceptKnown, c.StrictTOFU, c.AllowedOnly, c.Notify,
 	)
 }
 

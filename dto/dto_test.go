@@ -20,8 +20,10 @@ func TestNewShareSession_File(t *testing.T) {
 		t.Fatalf("NewShareSession: %v", err)
 	}
 
-	if s.Items[0].Sha256 != "486ea46224d1bb4fb680f34f7c9ad96a8f24ec88be73ea8e5a6c65260e9cb8a7" {
-		t.Errorf("sha256 = %s", s.Items[0].Sha256)
+	// Sha256 is filled lazily by FileService.Share, so NewShareSession
+	// returns items with an empty checksum.
+	if s.Items[0].Sha256 != "" {
+		t.Errorf("sha256 must be empty right after NewShareSession, got %q", s.Items[0].Sha256)
 	}
 	if s.SessionID == "" || len(s.SessionID) < 8 {
 		t.Fatalf("bad session id: %q", s.SessionID)

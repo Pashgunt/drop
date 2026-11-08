@@ -1,32 +1,48 @@
 package utils
 
-import "sync"
+import (
+	"sync"
+	"time"
+)
 
-type Set struct {
-	mu sync.Mutex
-	m  map[string]struct{}
+// TTLSet is a concurrent set where entries expire after ttl. Add returns
+// true if the key is new (or was present but already expired).
+type TTLSet struct {
+	mu  sync.Mutex
+	m   map[string]time.Time
+	ttl time.Duration
+	now func() time.Time
 }
 
-func NewSet() *Set {
-	return &Set{m: make(map[string]struct{})}
+func NewTTLSet(ttl time.Duration) *TTLSet {
+	return &TTLSet{m: make(map[string]time.Time), ttl: ttl, now: time.Now}
 }
 
-func (s *Set) Add(key string) bool {
+func (s *TTLSet) Add(key string) bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
-	if _, ok := s.m[key]; ok {
+	now := s.now()
+	s.sweepLocked(now)
+
+	if t, ok := s.m[key]; ok && now.Sub(t) < s.ttl {
 		return false
 	}
-
-	s.m[key] = struct{}{}
-
+	s.m[key] = now
 	return true
 }
 
-func (s *Set) Delete(key string) {
+func (s *TTLSet) Delete(key string) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-
 	delete(s.m, key)
+}
+
+// sweepLocked purges expired entries. Caller holds s.mu.
+func (s *TTLSet) sweepLocked(now time.Time) {
+	for k, t := range s.m {
+		if now.Sub(t) >= s.ttl {
+			delete(s.m, k)
+		}
+	}
 }

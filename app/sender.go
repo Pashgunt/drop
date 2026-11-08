@@ -13,7 +13,6 @@ import (
 	"ldrop/utils"
 	"log/slog"
 	"path/filepath"
-	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -23,6 +22,7 @@ type ActiveSend struct {
 	ID       string
 	Session  *dto.ShareSession
 	Progress *utils.Progress
+	Peer     *utils.Peer
 	cancel   func()
 }
 
@@ -54,62 +54,104 @@ func NewSender(
 	}
 }
 
+// sessionResources bundles the per-send transport objects so teardown
+// can run in one place.
+type sessionResources struct {
+	listener   *server.Listener
+	mDNSServer *server.MDNS
+	httpServer *server.HTTP
+	peer       *utils.Peer
+}
+
 func (s *Sender) Send(ctx context.Context, session *dto.ShareSession) (string, error) {
-	sendCtx, sendCancel := context.WithTimeout(ctx, utils.SenderTimeout)
+	sendCtx, sendCancel := context.WithCancel(ctx)
 
-	listener, err := server.NewListener(s.cfg.Port, s.tlsConf)
+	res, err := s.openSession(session)
 	if err != nil {
 		sendCancel()
-		return "", fmt.Errorf("listen: %w", err)
+		return "", err
 	}
-
-	mDNSPayload, err := json.Marshal(session.Summary())
-	if err != nil {
-		_ = listener.Shutdown()
-		sendCancel()
-		return "", fmt.Errorf("marshal payload: %w", err)
-	}
-
-	mDNSServer, err := server.NewMDNS(listener, s.cfg.DeviceName, []string{string(mDNSPayload)})
-	if err != nil {
-		_ = listener.Shutdown()
-		sendCancel()
-		return "", fmt.Errorf("mdns: %w", err)
-	}
-
-	peer := utils.NewPeer()
-	peerHandler := handler.NewPeerHandler(peer)
-
-	httpServer := server.NewHTTP(peerHandler, s.fileHandler)
-
-	go func() {
-		if err := httpServer.Start(listener); err != nil {
-			slog.Error("http3 server", "err", err)
-			sendCancel()
-		}
-	}()
-
-	s.fileService.Share(session)
 
 	cancelled := &atomic.Bool{}
 	cancelOnce := &sync.Once{}
 	doCancel := func() {
 		cancelOnce.Do(func() {
 			cancelled.Store(true)
-			_ = mDNSServer.Shutdown()
-			_ = httpServer.ForceClose()
-			_ = listener.Shutdown()
+			_ = res.mDNSServer.Shutdown()
+			_ = res.httpServer.ForceClose()
+			_ = res.listener.Shutdown()
 			sendCancel()
 		})
 	}
 
-	shortID := s.register(session, doCancel)
+	go func() {
+		if err := res.httpServer.Start(res.listener); err != nil {
+			slog.Error("http3 server", "err", err)
+			doCancel()
+		}
+	}()
+
+	s.fileService.Share(session)
+	shortID := s.register(session, res.peer, doCancel)
+
+	allDoneCh := s.watchSessionLifecycle(sendCtx, shortID, res.peer, cancelled, doCancel)
+	go s.watchIdle(sendCtx, shortID, res.peer, doCancel)
+	go s.teardownOnDone(sendCtx, allDoneCh, session, shortID, res, cancelled, time.Now())
+
+	return shortID, nil
+}
+
+// openSession sets up the listener, mDNS announcement and HTTP server
+// for a single send. The caller owns teardown via the returned
+// sessionResources.
+func (s *Sender) openSession(session *dto.ShareSession) (*sessionResources, error) {
+	listener, err := server.NewListener(s.cfg.Port, s.tlsConf)
+	if err != nil {
+		return nil, fmt.Errorf("listen: %w", err)
+	}
+
+	mDNSPayload, err := json.Marshal(session.Summary())
+	if err != nil {
+		_ = listener.Shutdown()
+		return nil, fmt.Errorf("marshal payload: %w", err)
+	}
+
+	mDNSServer, err := server.NewMDNS(listener, s.cfg.DeviceName, []string{string(mDNSPayload)})
+	if err != nil {
+		_ = listener.Shutdown()
+		return nil, fmt.Errorf("mdns: %w", err)
+	}
+
+	peer := utils.NewPeer()
+	peerHandler := handler.NewPeerHandler(peer)
+	httpServer := server.NewHTTP(peerHandler, s.fileHandler)
+
+	return &sessionResources{
+		listener:   listener,
+		mDNSServer: mDNSServer,
+		httpServer: httpServer,
+		peer:       peer,
+	}, nil
+}
+
+// watchSessionLifecycle returns a channel that closes once every
+// attached receiver has finished. It also enforces InitialPeerTimeout:
+// if nobody attaches in that window, the session is cancelled.
+func (s *Sender) watchSessionLifecycle(ctx context.Context, shortID string, peer *utils.Peer, cancelled *atomic.Bool, doCancel func()) <-chan struct{} {
+	initialTimer := time.AfterFunc(utils.InitialPeerTimeout, func() {
+		if !cancelled.Load() {
+			slog.Warn("no receiver attached in time, aborting send", "id", shortID)
+			doCancel()
+		}
+	})
 
 	allDoneCh := make(chan struct{})
 	go func() {
 		select {
 		case <-peer.Started():
-		case <-sendCtx.Done():
+			initialTimer.Stop()
+		case <-ctx.Done():
+			initialTimer.Stop()
 			return
 		}
 		waitCh := make(chan struct{})
@@ -120,53 +162,95 @@ func (s *Sender) Send(ctx context.Context, session *dto.ShareSession) (string, e
 		select {
 		case <-waitCh:
 			close(allDoneCh)
-		case <-sendCtx.Done():
+		case <-ctx.Done():
 		}
 	}()
+	return allDoneCh
+}
 
-	started := time.Now()
-	go func() {
+// teardownOnDone waits for the send to finish or be cancelled, then
+// shuts down transport, unregisters the session and appends a history
+// entry.
+func (s *Sender) teardownOnDone(ctx context.Context, allDoneCh <-chan struct{}, session *dto.ShareSession, shortID string, res *sessionResources, cancelled *atomic.Bool, started time.Time) {
+	select {
+	case <-ctx.Done():
+	case <-allDoneCh:
+	}
+
+	_ = res.mDNSServer.Shutdown()
+	s.fileService.Remove(session.SessionID)
+
+	shutdownCtx, shutdownCancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer shutdownCancel()
+	if cancelled.Load() {
+		_ = res.httpServer.ForceClose()
+	} else {
+		_ = res.httpServer.Close(shutdownCtx)
+	}
+	_ = res.listener.Shutdown()
+
+	bytesOut, _ := s.snapshotBytes(shortID)
+	s.unregister(shortID)
+
+	if s.history == nil {
+		return
+	}
+	status := "ok"
+	if cancelled.Load() {
+		status = "cancelled"
+	}
+	path := ""
+	if len(session.Items) > 0 {
+		path = filepath.Dir(session.Items[0].Path)
+	}
+	s.history.Append(HistoryEntry{
+		ID:        shortID,
+		Direction: DirOut,
+		Name:      session.Name,
+		Items:     len(session.Items),
+		Bytes:     bytesOut,
+		Status:    status,
+		Path:      path,
+		StartedAt: started,
+	})
+}
+
+// watchIdle aborts the session if bytes stop flowing for IdleTimeout
+// after at least one receiver has attached. Only observes progress;
+// never writes to progress state.
+func (s *Sender) watchIdle(ctx context.Context, id string, peer *utils.Peer, cancel func()) {
+	select {
+	case <-peer.Started():
+	case <-ctx.Done():
+		return
+	}
+	ticker := time.NewTicker(utils.IdleTimeout / 4)
+	defer ticker.Stop()
+	for {
 		select {
-		case <-sendCtx.Done():
-		case <-allDoneCh:
-		}
-		_ = mDNSServer.Shutdown()
-		s.fileService.Remove(session.SessionID)
-		shutdownCtx, shutdownCancel := context.WithTimeout(context.Background(), 5*time.Second)
-		defer shutdownCancel()
-		if cancelled.Load() {
-			_ = httpServer.ForceClose()
-		} else {
-			_ = httpServer.Close(shutdownCtx)
-		}
-		_ = listener.Shutdown()
-		bytesOut, _ := s.snapshotBytes(shortID)
-		s.unregister(shortID)
-
-		if s.history != nil {
-			status := "ok"
-			if cancelled.Load() {
-				status = "cancelled"
+		case <-ctx.Done():
+			return
+		case <-ticker.C:
+			prog := s.getProgress(id)
+			if prog == nil {
+				continue
 			}
-			path := ""
-			if len(session.Items) > 0 {
-				path = filepath.Dir(session.Items[0].Path)
+			if time.Since(prog.LastMove()) > utils.IdleTimeout {
+				slog.Warn("transfer idle, aborting", "id", id, "idle", utils.IdleTimeout)
+				cancel()
+				return
 			}
-			s.history.Append(HistoryEntry{
-				ID:        shortID,
-				Direction: DirOut,
-				Peer:      "",
-				Name:      session.Name,
-				Items:     len(session.Items),
-				Bytes:     bytesOut,
-				Status:    status,
-				Path:      path,
-				StartedAt: started,
-			})
 		}
-	}()
+	}
+}
 
-	return shortID, nil
+func (s *Sender) getProgress(id string) *utils.Progress {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if a, ok := s.active[id]; ok {
+		return a.Progress
+	}
+	return nil
 }
 
 func (s *Sender) snapshotBytes(id string) (int64, bool) {
@@ -179,13 +263,13 @@ func (s *Sender) snapshotBytes(id string) (int64, bool) {
 	return a.Progress.Snapshot().Done, true
 }
 
-func (s *Sender) register(session *dto.ShareSession, cancel func()) string {
+func (s *Sender) register(session *dto.ShareSession, peer *utils.Peer, cancel func()) string {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
 	base := session.SessionID
-	if len(base) > 8 {
-		base = base[:8]
+	if len(base) > 12 {
+		base = base[:12]
 	}
 	id := base
 	for n := 1; ; n++ {
@@ -210,7 +294,7 @@ func (s *Sender) register(session *dto.ShareSession, cancel func()) string {
 	prog := utils.NewProgress(fmt.Sprintf("[%s] %s", id, session.Name), total)
 	prog.Start()
 
-	s.active[id] = &ActiveSend{ID: id, Session: session, Progress: prog, cancel: cancel}
+	s.active[id] = &ActiveSend{ID: id, Session: session, Progress: prog, Peer: peer, cancel: cancel}
 	return id
 }
 
@@ -259,25 +343,23 @@ func (s *Sender) HasSession(sessionID string) bool {
 
 func (s *Sender) Cancel(idOrPrefix string) (string, bool) {
 	s.mu.Lock()
-	if a, ok := s.active[idOrPrefix]; ok {
-		s.mu.Unlock()
-		a.cancel()
-		return a.ID, true
-	}
-	var match *ActiveSend
-	for id, a := range s.active {
-		if strings.HasPrefix(id, idOrPrefix) {
-			if match != nil {
-				s.mu.Unlock()
-				return "", false
-			}
-			match = a
-		}
+	ids := make([]string, 0, len(s.active))
+	for id := range s.active {
+		ids = append(ids, id)
 	}
 	s.mu.Unlock()
-	if match == nil {
+
+	match, ok := utils.MatchByPrefix(idOrPrefix, func() []string { return ids })
+	if !ok {
 		return "", false
 	}
-	match.cancel()
-	return match.ID, true
+
+	s.mu.Lock()
+	a, found := s.active[match]
+	s.mu.Unlock()
+	if !found {
+		return "", false
+	}
+	a.cancel()
+	return a.ID, true
 }

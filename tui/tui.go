@@ -548,8 +548,12 @@ func (m Model) renderOffers(h int) string {
 		if i == m.cursors[paneOffers] && m.focus == paneOffers {
 			cursor = "> "
 		}
-		line := fmt.Sprintf("%s[%s] %s%s: %s (%d items)",
-			cursor, o.ID, o.From, trustBadge(o), o.Session.Name, len(o.Session.Items))
+		sasTag := ""
+		if o.SAS != "" {
+			sasTag = " " + dimStyle.Render("SAS:"+o.SAS)
+		}
+		line := fmt.Sprintf("%s[%s] %s%s: %s (%d items)%s",
+			cursor, o.ID, o.From, trustBadge(o), o.Session.Name, len(o.Session.Items), sasTag)
 		b.WriteString(pendingBar.Render(line) + "\n")
 	}
 	return m.paneStyle(paneOffers).Render(b.String())
@@ -601,6 +605,12 @@ func (m Model) renderSends(h int) string {
 			cursor, a.ID, a.Session.Name, len(a.Session.Items),
 			formatProgress(a.Progress, m.width-30))
 		b.WriteString(activeBar.Render(line) + "\n")
+		if i == m.cursors[paneSends] && a.Peer != nil {
+			for _, info := range a.Peer.List() {
+				sas := utils.SAS(m.di.Fingerprint, info.Fingerprint)
+				b.WriteString(dimStyle.Render(fmt.Sprintf("    ← %s  SAS:%s", info.Name, sas)) + "\n")
+			}
+		}
 	}
 	return m.paneStyle(paneSends).Render(b.String())
 }

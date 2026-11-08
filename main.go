@@ -5,7 +5,6 @@ import (
 	"context"
 	"flag"
 	"fmt"
-	"io"
 	"ldrop/app"
 	"ldrop/config"
 	"ldrop/dto"
@@ -105,30 +104,10 @@ func main() {
 func runTUI(ctx context.Context, cancel context.CancelFunc, di *app.DI, cfg *config.Config, chSignal chan os.Signal) {
 	utils.SilentMode = true
 
-	origStdout := os.Stdout
-	pr, pw, err := os.Pipe()
-	if err != nil {
-		fmt.Fprintln(os.Stderr, "pipe:", err)
-		return
-	}
-	os.Stdout = pw
-
 	go di.Receiver.Listen()
-
-	go func() {
-		sc := bufio.NewScanner(pr)
-		sc.Buffer(make([]byte, 64*1024), 1024*1024)
-		for sc.Scan() {
-			select {
-			case tui.LogChan <- sc.Text():
-			default:
-			}
-		}
-	}()
 
 	model := tui.New(ctx, di, cfg)
 	p := tea.NewProgram(model,
-		tea.WithOutput(origStdout),
 		tea.WithInput(os.Stdin),
 		tea.WithAltScreen(),
 	)
@@ -143,15 +122,8 @@ func runTUI(ctx context.Context, cancel context.CancelFunc, di *app.DI, cfg *con
 	}()
 
 	if _, err := p.Run(); err != nil {
-		os.Stdout = origStdout
-		_ = pw.Close()
 		fmt.Fprintln(os.Stderr, "tui:", err)
-		return
 	}
-
-	os.Stdout = origStdout
-	_ = pw.Close()
-	_, _ = io.Copy(io.Discard, pr)
 	cancel()
 }
 
@@ -333,7 +305,8 @@ func printHelp() {
 	fmt.Println("  config edit                            — open config in $EDITOR")
 	fmt.Println("  config set <key> <value>               — set a field")
 	fmt.Println("                                           (download_dir | device_name | port |")
-	fmt.Println("                                            auto_accept_known | strict_tofu | notify)")
+	fmt.Println("                                            auto_accept_known | strict_tofu |")
+	fmt.Println("                                            allowed_only | notify)")
 	fmt.Println("  help                                   — this help")
 	fmt.Println()
 	fmt.Println("flags at start:")
@@ -444,39 +417,82 @@ func decideOne(o *app.Offer, accept bool) {
 	fmt.Printf("[%s] %s\n", o.ID, action)
 }
 
+// parsePaths splits a user-typed list of paths. Supports:
+//   - whitespace separation
+//   - double-quoted "..." and single-quoted '...' tokens
+//   - backslash escape outside quotes (\" \  \\ ...)
+//
+// Inside single quotes, nothing is interpreted (POSIX style). Inside
+// double quotes, backslash escapes the next character.
 func parsePaths(s string) ([]string, error) {
 	var out []string
 	var cur strings.Builder
-	inQuote := false
+	const (
+		stateDefault = iota
+		stateSingle
+		stateDouble
+	)
+	state := stateDefault
 	escaped := false
+	hasToken := false
+
+	flush := func() {
+		if hasToken {
+			out = append(out, cur.String())
+			cur.Reset()
+			hasToken = false
+		}
+	}
 
 	for _, r := range s {
 		if escaped {
 			cur.WriteRune(r)
+			hasToken = true
 			escaped = false
 			continue
 		}
-		switch {
-		case r == '\\':
-			escaped = true
-		case r == '"':
-			inQuote = !inQuote
-		case !inQuote && (r == ' ' || r == '\t'):
-			if cur.Len() > 0 {
-				out = append(out, cur.String())
-				cur.Reset()
+		switch state {
+		case stateDefault:
+			switch r {
+			case '\\':
+				escaped = true
+			case '\'':
+				state = stateSingle
+				hasToken = true
+			case '"':
+				state = stateDouble
+				hasToken = true
+			case ' ', '\t':
+				flush()
+			default:
+				cur.WriteRune(r)
+				hasToken = true
 			}
-		default:
-			cur.WriteRune(r)
+		case stateSingle:
+			if r == '\'' {
+				state = stateDefault
+			} else {
+				cur.WriteRune(r)
+			}
+		case stateDouble:
+			switch r {
+			case '\\':
+				escaped = true
+			case '"':
+				state = stateDefault
+			default:
+				cur.WriteRune(r)
+			}
 		}
 	}
 
-	if inQuote {
+	if state != stateDefault {
 		return nil, fmt.Errorf("unterminated quoted path")
 	}
-	if cur.Len() > 0 {
-		out = append(out, cur.String())
+	if escaped {
+		return nil, fmt.Errorf("trailing backslash")
 	}
+	flush()
 	if len(out) == 0 {
 		return nil, fmt.Errorf("no paths provided")
 	}

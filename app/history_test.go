@@ -6,7 +6,7 @@ import (
 )
 
 func TestHistory_AppendAndBound(t *testing.T) {
-	h := NewHistory(3)
+	h := NewHistory(3, "")
 	for i := 0; i < 5; i++ {
 		h.Append(HistoryEntry{ID: string(rune('a' + i)), Status: "ok"})
 	}
@@ -21,7 +21,7 @@ func TestHistory_AppendAndBound(t *testing.T) {
 }
 
 func TestHistory_EndedAtDefault(t *testing.T) {
-	h := NewHistory(10)
+	h := NewHistory(10, "")
 	before := time.Now()
 	h.Append(HistoryEntry{ID: "x"})
 	after := time.Now()

@@ -3,6 +3,7 @@ package utils
 import (
 	"fmt"
 	"io"
+	"log/slog"
 	"sync/atomic"
 	"time"
 )
@@ -12,12 +13,13 @@ const progressInterval = 2 * time.Second
 var SilentMode = false
 
 type Progress struct {
-	label  string
-	total  int64
-	done   atomic.Int64
-	start  time.Time
-	stopCh chan struct{}
-	doneCh chan struct{}
+	label    string
+	total    int64
+	done     atomic.Int64
+	lastMove atomic.Int64
+	start    time.Time
+	stopCh   chan struct{}
+	doneCh   chan struct{}
 }
 
 func NewProgress(label string, total int64) *Progress {
@@ -31,10 +33,12 @@ func NewProgress(label string, total int64) *Progress {
 
 func (p *Progress) Add(n int64) {
 	p.done.Add(n)
+	p.lastMove.Store(time.Now().UnixNano())
 }
 
 func (p *Progress) Start() {
 	p.start = time.Now()
+	p.lastMove.Store(p.start.UnixNano())
 	if SilentMode {
 		close(p.doneCh)
 		return
@@ -48,7 +52,7 @@ func (p *Progress) Start() {
 			case <-p.stopCh:
 				return
 			case <-ticker.C:
-				p.print(false)
+				p.log(false)
 			}
 		}
 	}()
@@ -63,8 +67,18 @@ func (p *Progress) Stop() {
 	close(p.stopCh)
 	<-p.doneCh
 	if !SilentMode {
-		p.print(true)
+		p.log(true)
 	}
+}
+
+// LastMove returns the time of the last Add() call, or Start() if no
+// bytes have moved yet.
+func (p *Progress) LastMove() time.Time {
+	ns := p.lastMove.Load()
+	if ns == 0 {
+		return p.start
+	}
+	return time.Unix(0, ns)
 }
 
 type Snapshot struct {
@@ -106,7 +120,7 @@ func (p *progressReader) Read(b []byte) (int, error) {
 	return n, err
 }
 
-func (p *Progress) print(final bool) {
+func (p *Progress) log(final bool) {
 	done := p.done.Load()
 	elapsed := time.Since(p.start)
 	if elapsed <= 0 {
@@ -114,35 +128,40 @@ func (p *Progress) print(final bool) {
 	}
 	speed := float64(done) / elapsed.Seconds()
 
-	tag := ""
+	state := "progress"
 	if final {
 		if p.total > 0 && done < p.total {
-			tag = "прервано "
+			state = "aborted"
 		} else {
-			tag = "готово "
+			state = "done"
 		}
 	}
 
+	attrs := []any{
+		"label", p.label,
+		"state", state,
+		"done", humanBytes(done),
+		"speed", humanBytes(int64(speed)) + "/s",
+	}
 	if p.total > 0 {
-		pct := float64(done) / float64(p.total) * 100
-		line := fmt.Sprintf("%s: %s%s / %s (%.0f%%) %s/s",
-			p.label, tag, humanBytes(done), humanBytes(p.total), pct, humanBytes(int64(speed)))
+		attrs = append(attrs,
+			"total", humanBytes(p.total),
+			"pct", fmt.Sprintf("%.0f%%", float64(done)/float64(p.total)*100),
+		)
 		if !final && speed > 0 && done < p.total {
 			remaining := float64(p.total-done) / speed
-			line += fmt.Sprintf(" ETA %s", humanDuration(time.Duration(remaining*float64(time.Second))))
-		} else if final {
-			line += fmt.Sprintf(" за %s", humanDuration(elapsed))
+			attrs = append(attrs, "eta", humanDuration(time.Duration(remaining*float64(time.Second))))
 		}
-		fmt.Println(line)
-		return
+	}
+	if final {
+		attrs = append(attrs, "elapsed", humanDuration(elapsed))
 	}
 
-	line := fmt.Sprintf("%s: %s%s %s/s",
-		p.label, tag, humanBytes(done), humanBytes(int64(speed)))
-	if final {
-		line += fmt.Sprintf(" за %s", humanDuration(elapsed))
+	if final && state == "aborted" {
+		slog.Warn("transfer", attrs...)
+	} else {
+		slog.Info("transfer", attrs...)
 	}
-	fmt.Println(line)
 }
 
 func HumanBytes(b int64) string            { return humanBytes(b) }

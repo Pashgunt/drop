@@ -2,11 +2,9 @@ package dto
 
 import (
 	"crypto/rand"
-	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
-	"io"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -146,27 +144,11 @@ func newShareItem(path string) (*ShareItem, error) {
 	} else {
 		item.Type = ItemFile
 		item.Size = stat.Size()
-		sum, err := fileSha256(abs)
-		if err != nil {
-			return nil, fmt.Errorf("sha256 %s: %w", abs, err)
-		}
-		item.Sha256 = sum
+		// Sha256 is computed lazily in the background by FileService.Share
+		// to keep the send command snappy for large files.
 	}
 
 	return item, nil
-}
-
-func fileSha256(path string) (string, error) {
-	f, err := os.Open(path)
-	if err != nil {
-		return "", err
-	}
-	defer func() { _ = f.Close() }()
-	h := sha256.New()
-	if _, err := io.Copy(h, f); err != nil {
-		return "", err
-	}
-	return hex.EncodeToString(h.Sum(nil)), nil
 }
 
 func randomID() (string, error) {

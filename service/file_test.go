@@ -3,6 +3,7 @@ package service
 import (
 	"archive/tar"
 	"bytes"
+	"context"
 	"ldrop/dto"
 	"os"
 	"path/filepath"
@@ -20,7 +21,7 @@ func TestArchiveRoundtrip(t *testing.T) {
 
 	fs := NewFileService(t.TempDir())
 	var buf bytes.Buffer
-	if err := fs.WriteDirArchive(src, &buf); err != nil {
+	if err := fs.WriteDirArchive(context.Background(), src, &buf); err != nil {
 		t.Fatalf("WriteDirArchive: %v", err)
 	}
 

@@ -5,7 +5,6 @@ import (
 	"fmt"
 	"ldrop/dto"
 	"ldrop/utils"
-	"strings"
 	"sync"
 	"sync/atomic"
 
@@ -28,8 +27,12 @@ type Offer struct {
 	From        string
 	Fingerprint string
 	TrustStatus string
-	decided     atomic.Bool
-	decision    chan bool
+	// SAS is a short-auth-string derived from (ownFP, peerFP). The user
+	// verifies it matches the sender-side display before trusting a
+	// first-contact offer.
+	SAS      string
+	decided  atomic.Bool
+	decision chan bool
 }
 
 func (o *Offer) Decide(accept bool) bool {
@@ -106,30 +109,27 @@ func (m *OfferManager) ActiveList() []*ActiveTransfer {
 
 func (m *OfferManager) CancelActive(idOrPrefix string) (string, bool) {
 	m.activeMu.Lock()
-	if a, ok := m.active[idOrPrefix]; ok {
-		m.activeMu.Unlock()
-		a.cancel()
-		return a.ID, true
-	}
-	var match *ActiveTransfer
-	for id, a := range m.active {
-		if strings.HasPrefix(id, idOrPrefix) {
-			if match != nil {
-				m.activeMu.Unlock()
-				return "", false
-			}
-			match = a
-		}
+	ids := make([]string, 0, len(m.active))
+	for id := range m.active {
+		ids = append(ids, id)
 	}
 	m.activeMu.Unlock()
-	if match == nil {
+
+	id, ok := utils.MatchByPrefix(idOrPrefix, func() []string { return ids })
+	if !ok {
 		return "", false
 	}
-	match.cancel()
-	return match.ID, true
+	m.activeMu.Lock()
+	a, found := m.active[id]
+	m.activeMu.Unlock()
+	if !found {
+		return "", false
+	}
+	a.cancel()
+	return a.ID, true
 }
 
-func (m *OfferManager) Add(session *dto.ShareSession, entry *mdns.ServiceEntry, from, fingerprint, trust string) *Offer {
+func (m *OfferManager) Add(session *dto.ShareSession, entry *mdns.ServiceEntry, from, fingerprint, trust, sas string) *Offer {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 
@@ -149,6 +149,7 @@ func (m *OfferManager) Add(session *dto.ShareSession, entry *mdns.ServiceEntry, 
 		From:        from,
 		Fingerprint: fingerprint,
 		TrustStatus: trust,
+		SAS:         sas,
 		decision:    make(chan bool, 1),
 	}
 	m.offers[id] = o
@@ -184,24 +185,21 @@ func (m *OfferManager) Find(id string) (*Offer, bool) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 
-	if o, ok := m.offers[id]; ok {
-		return o, true
+	ids := make([]string, 0, len(m.offers))
+	for oid := range m.offers {
+		ids = append(ids, oid)
 	}
-	var match *Offer
-	for oid, o := range m.offers {
-		if strings.HasPrefix(oid, id) {
-			if match != nil {
-				return nil, false
-			}
-			match = o
-		}
+	match, ok := utils.MatchByPrefix(id, func() []string { return ids })
+	if !ok {
+		return nil, false
 	}
-	return match, match != nil
+	o, found := m.offers[match]
+	return o, found
 }
 
 func shortID(s string) string {
-	if len(s) > 8 {
-		return s[:8]
+	if len(s) > 12 {
+		return s[:12]
 	}
 	return s
 }

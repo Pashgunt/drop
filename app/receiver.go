@@ -26,7 +26,7 @@ import (
 
 type Receiver struct {
 	client        *client.HTTP
-	dedup         *utils.Set
+	dedup         *utils.TTLSet
 	ctx           context.Context
 	ctxCancelFunc context.CancelFunc
 	fileService   *service.FileService
@@ -36,6 +36,8 @@ type Receiver struct {
 	history       *History
 	cfg           *config.Config
 	isSelf        func(sessionID string) bool
+	sem           chan struct{}
+	ownFP         string
 }
 
 func NewReceiver(
@@ -48,6 +50,7 @@ func NewReceiver(
 	history *History,
 	cfg *config.Config,
 	isSelf func(sessionID string) bool,
+	ownFP string,
 ) *Receiver {
 	ctxReceiver, cancelReceiver := context.WithCancel(ctx)
 
@@ -57,7 +60,7 @@ func NewReceiver(
 
 	return &Receiver{
 		client:        client,
-		dedup:         utils.NewSet(),
+		dedup:         utils.NewTTLSet(utils.DedupTTL),
 		ctx:           ctxReceiver,
 		ctxCancelFunc: cancelReceiver,
 		fileService:   fileService,
@@ -67,6 +70,8 @@ func NewReceiver(
 		history:       history,
 		cfg:           cfg,
 		isSelf:        isSelf,
+		sem:           make(chan struct{}, utils.ReceiveConcurrency),
+		ownFP:         ownFP,
 	}
 }
 
@@ -74,42 +79,70 @@ func (r *Receiver) Listen() {
 	rawCh := make(chan *mdns.ServiceEntry, 100)
 	newTransferCh := make(chan *mdns.ServiceEntry, 10)
 
+	// Drain mDNS entries and forward unique offers to the handler fan-out.
 	go func() {
-		for entry := range rawCh {
-			if !strings.Contains(entry.Name, utils.Service) {
-				continue
-			}
-			summary, err := dto.NewSessionSummaryFromEntry(entry.Info)
-			if err != nil {
-				continue
-			}
-
-			if r.peers != nil {
-				name := senderName(entry)
-				r.peers.See(name, entry.Host, entry.Port)
-			}
-
-			if r.isSelf(summary.SessionID) {
-				continue
-			}
-
-			key := entry.Name + entry.Host + strconv.Itoa(entry.Port)
-			if !r.dedup.Add(key) {
-				continue
-			}
-
+		defer close(newTransferCh)
+		for {
 			select {
-			case newTransferCh <- entry:
-				slog.Info("new share", "key", key)
 			case <-r.ctx.Done():
 				return
+			case entry, ok := <-rawCh:
+				if !ok {
+					return
+				}
+				if !strings.Contains(entry.Name, utils.Service) {
+					continue
+				}
+				summary, err := dto.NewSessionSummaryFromEntry(entry.Info)
+				if err != nil {
+					continue
+				}
+
+				if r.peers != nil {
+					name := senderName(entry)
+					r.peers.See(name, entry.Host, entry.Port)
+				}
+
+				if r.isSelf(summary.SessionID) {
+					continue
+				}
+
+				key := entry.Name + entry.Host + strconv.Itoa(entry.Port)
+				if !r.dedup.Add(key) {
+					continue
+				}
+
+				select {
+				case newTransferCh <- entry:
+					slog.Info("new share", "key", key)
+				case <-r.ctx.Done():
+					return
+				}
 			}
 		}
 	}()
 
+	// Dispatch with bounded concurrency; prevents an mDNS flood from
+	// spawning unlimited goroutines and TLS handshakes.
 	go func() {
-		for entry := range newTransferCh {
-			go r.handleTransfer(entry)
+		for {
+			select {
+			case <-r.ctx.Done():
+				return
+			case entry, ok := <-newTransferCh:
+				if !ok {
+					return
+				}
+				select {
+				case r.sem <- struct{}{}:
+				case <-r.ctx.Done():
+					return
+				}
+				go func(e *mdns.ServiceEntry) {
+					defer func() { <-r.sem }()
+					r.handleTransfer(e)
+				}(entry)
+			}
 		}
 	}()
 
@@ -121,6 +154,7 @@ func (r *Receiver) Listen() {
 	for {
 		select {
 		case <-r.ctx.Done():
+			close(rawCh)
 			return
 		case <-ticker.C:
 			mDNSClient.Query(r.ctx)
@@ -130,8 +164,26 @@ func (r *Receiver) Listen() {
 
 func (r *Receiver) handleTransfer(entry *mdns.ServiceEntry) {
 	started := time.Now()
-	if err := r.client.DoWithRetry(r.ctx, entry, r.client.Ack, utils.RetryCount); err != nil {
-		slog.Error("ack failed", "err", err)
+
+	// Record expected fingerprints for this peer before dialling. The TLS
+	// handshake enforces them, so an impostor never gets to /ack:
+	//   - StrictTOFU: a known peer must still match a trusted fp.
+	//   - AllowedOnly: any unknown peer is rejected at the handshake.
+	from := senderName(entry)
+	addr := r.client.Addr(entry)
+	var expected []string
+	if r.known != nil {
+		expected = r.known.All(from)
+	}
+	strict := r.cfg != nil && ((r.cfg.StrictTOFU && len(expected) > 0) || r.cfg.AllowedOnly)
+	r.client.Expect(addr, expected, strict)
+	defer r.client.ClearExpect(addr)
+
+	ackCtx, ackCancel := context.WithTimeout(r.ctx, utils.AckTimeout)
+	ackErr := r.client.DoWithRetry(ackCtx, entry, r.client.Ack, utils.RetryCount)
+	ackCancel()
+	if ackErr != nil {
+		slog.Error("ack failed", "err", ackErr, "peer", from)
 		return
 	}
 
@@ -141,19 +193,28 @@ func (r *Receiver) handleTransfer(entry *mdns.ServiceEntry) {
 		return
 	}
 
-	session, err := r.client.Manifest(r.ctx, entry, summary.SessionID)
+	mfCtx, mfCancel := context.WithTimeout(r.ctx, utils.ManifestTimeout)
+	session, err := r.client.Manifest(mfCtx, entry, summary.SessionID)
+	mfCancel()
 	if err != nil {
 		slog.Error("manifest", "err", err)
 		return
 	}
 
 	fp := r.client.Fingerprint(entry)
-	from := senderName(entry)
+	if fp == "" {
+		// Should not happen: VerifyPeerCertificate always runs on
+		// successful h3 handshakes. Treat as a protocol error and skip.
+		slog.Warn("no peer fingerprint captured, dropping offer", "peer", from)
+		return
+	}
+
 	trust := ""
 	if r.known != nil {
 		trust = r.known.Trust(from, fp)
 	}
-	offer := r.offers.Add(session, entry, from, fp, trust)
+	sas := utils.SAS(r.ownFP, fp)
+	offer := r.offers.Add(session, entry, from, fp, trust, sas)
 	logOffer(offer)
 
 	if r.cfg != nil && r.cfg.Notify {
@@ -277,11 +338,24 @@ func (r *Receiver) downloadFile(ctx context.Context, entry *mdns.ServiceEntry, s
 	defer prog.Stop()
 
 	finalPath := filepath.Join(r.fileService.DownloadDir(), utils.SafeRelPath(filepath.Clean(item.Name)))
-	if err := os.MkdirAll(filepath.Dir(finalPath), 0o755); err != nil {
+	if err := os.MkdirAll(filepath.Dir(finalPath), 0o700); err != nil {
 		return fmt.Errorf("create parent dir: %w", err)
 	}
 	partPath := finalPath + ".part"
 	metaPath := finalPath + ".part.meta"
+
+	// Fetch the expected sha256 lazily so the send command can return
+	// immediately for large files. If the sender is still hashing, this
+	// returns "" and we proceed without integrity verification.
+	expectedSha := item.Sha256
+	if expectedSha == "" {
+		csCtx, csCancel := context.WithTimeout(ctx, utils.ChecksumTimeout)
+		if sum, err := r.client.Checksum(csCtx, entry, sessionID, item.ItemID); err == nil && sum != "" {
+			expectedSha = sum
+			item.Sha256 = sum
+		}
+		csCancel()
+	}
 
 	startAt := resumeOffset(partPath, metaPath, item)
 	if startAt == 0 {
@@ -305,7 +379,7 @@ func (r *Receiver) downloadFile(ctx context.Context, entry *mdns.ServiceEntry, s
 	}()
 
 	var hasher hash.Hash
-	if item.Sha256 != "" {
+	if expectedSha != "" {
 		hasher = sha256.New()
 		if startAt > 0 {
 			if err := seedHasher(hasher, partPath, startAt); err != nil {
@@ -333,8 +407,18 @@ func (r *Receiver) downloadFile(ctx context.Context, entry *mdns.ServiceEntry, s
 	if hasher != nil {
 		src = io.TeeReader(src, hasher)
 	}
-	if _, err := io.Copy(out, src); err != nil {
+	// Cap by the remaining expected bytes so a compromised/misbehaving
+	// sender cannot inflate the file beyond what the manifest advertised.
+	remaining := item.Size - startAt
+	if remaining < 0 {
+		remaining = 0
+	}
+	n, err := io.Copy(out, io.LimitReader(src, remaining))
+	if err != nil {
 		return fmt.Errorf("write part: %w", err)
+	}
+	if n != remaining {
+		return fmt.Errorf("short write: got %d, want %d", n, remaining)
 	}
 	if err := out.Close(); err != nil {
 		return fmt.Errorf("close part: %w", err)
@@ -343,10 +427,10 @@ func (r *Receiver) downloadFile(ctx context.Context, entry *mdns.ServiceEntry, s
 
 	if hasher != nil {
 		got := hex.EncodeToString(hasher.Sum(nil))
-		if got != item.Sha256 {
+		if got != expectedSha {
 			_ = os.Remove(partPath)
 			_ = os.Remove(metaPath)
-			return fmt.Errorf("sha256 mismatch: got %s, want %s", got, item.Sha256)
+			return fmt.Errorf("sha256 mismatch: got %s, want %s", got, expectedSha)
 		}
 	}
 

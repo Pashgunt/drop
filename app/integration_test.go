@@ -69,7 +69,11 @@ func TestIntegration_TransferOverQUIC(t *testing.T) {
 
 	recvDir := t.TempDir()
 	recvFS := service.NewFileService(recvDir)
-	c := client.NewHTTP("test-receiver")
+	recvTLS, err := utils.GenerateSelfSignedTLS()
+	if err != nil {
+		t.Fatalf("recv tls: %v", err)
+	}
+	c := client.NewHTTP("test-receiver", &recvTLS.Certificates[0])
 
 	entry := &mdns.ServiceEntry{
 		Name:   "sender._ldrop._udp.local.",

@@ -11,7 +11,13 @@ func Notify(ctx context.Context, title, body string) {
 	var cmd *exec.Cmd
 	switch runtime.GOOS {
 	case "darwin":
-		cmd = exec.CommandContext(ctx, "terminal-notifier", "-title", title, "-message", body)
+		if _, err := exec.LookPath("terminal-notifier"); err == nil {
+			cmd = exec.CommandContext(ctx, "terminal-notifier", "-title", title, "-message", body)
+		} else {
+			// Fallback: AppleScript is shipped with macOS.
+			script := `display notification "` + asEscape(body) + `" with title "` + asEscape(title) + `"`
+			cmd = exec.CommandContext(ctx, "osascript", "-e", script)
+		}
 	case "linux":
 		cmd = exec.CommandContext(ctx, "notify-send", title, body)
 	case "windows":
@@ -24,6 +30,11 @@ func Notify(ctx context.Context, title, body string) {
 		return
 	}
 	_ = cmd.Start()
+}
+
+func asEscape(s string) string {
+	s = strings.ReplaceAll(s, `\`, `\\`)
+	return strings.ReplaceAll(s, `"`, `\"`)
 }
 
 func windowsToastScript(title, body string) string {
